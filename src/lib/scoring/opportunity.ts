@@ -66,6 +66,57 @@ export interface OpportunityInput {
   facts?: { factor: FactorKey; category: EvidenceCategory; excerpt: string; url?: string | null; signal: string }[];
   /** Net manual adjustment (from score_adjustments). */
   adjustment?: number;
+  /** Google Maps listing facts. Present only for local businesses. */
+  listing?: BusinessListing;
+}
+
+export interface BusinessListing {
+  category: string | null;
+  reviewCount: number | null;
+  /** The listing names its own website (not a Facebook page). */
+  hasWebsite: boolean;
+  /** Website listed, fetched, and every fetch failed. */
+  websiteFailed: boolean;
+  /** Booking/reservation links from the listing itself. */
+  bookingLinks: string[];
+  now?: Date;
+}
+
+/** Businesses that run on appointments: online booking is the obvious software win for them. */
+const APPOINTMENT_CATEGORY =
+  /\b(dent(ist|al)|orthodont|salon|barber|spa|nail|beauty|lash|brow|massage|chiropract|physio|physical therap|clinic|doctor|medical|veterinar|vet\b|optometr|tattoo|gym|fitness|yoga|pilates|personal trainer|studio|tutor|driving school|lawyer|attorney|law firm|accountant|tax|consult|groomer|grooming|photographer|therap|counsel|psycholog|dermatolog|aesthetic|med ?spa|plumb|electric|hvac|cleaning|mechanic|auto repair)/i;
+/** Online booking/ordering on a site or listing. */
+const BOOKING_LINK =
+  /(calendly|acuityscheduling|squareup|square\.site|vagaro|fresha|mindbody|setmore|booksy|glossgenius|schedulicity|zenoti|janeapp|opentable|resy\.com|toasttab|zocdoc|nexhealth|localmed|simplepractice|housecallpro|jobber|servicetitan|book(ing)?[-./]|\/book\b|appointments?)/i;
+
+function listingSignals(l: BusinessListing, pages: NonNullable<OpportunityInput["pages"]>, record: (f: FactorKey, signal: string, pts: number, ev: OpportunityEvidence) => void) {
+  const ev = (signal: string, excerpt: string, url?: string | null): OpportunityEvidence => ({ source: "profile", category: "observed", excerpt, url: url ?? null, signal });
+  const reviews = l.reviewCount ?? 0;
+  if (reviews >= 20) record("business", "established local business", reviews >= 100 ? 20 : 15, ev("established local business", `Google Maps listing with ${reviews.toLocaleString("en")} reviews`));
+  if (reviews >= 100) record("audience", "large customer base", 6, ev("large customer base", `${reviews.toLocaleString("en")} customers left a review`));
+
+  if (!l.hasWebsite) record("operations", "no website", 15, ev("no website", "Google Maps listing has no website of its own"));
+  else if (l.websiteFailed) record("operations", "website down or unreachable", 12, ev("website down or unreachable", "The listed website could not be loaded"));
+
+  const year = (l.now ?? new Date()).getFullYear();
+  for (const p of pages) {
+    if (/^http:\/\//i.test(p.url)) record("operations", "site not secure (no HTTPS)", 6, ev("site not secure (no HTTPS)", `Site is served over plain http: ${p.url}`, p.url));
+    // Latest copyright year on the page; a stale footer usually means nobody maintains the site.
+    const years = [...(p.text ?? "").matchAll(/(?:©|&copy;|copyright)\s*(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})/gi)].map((m) => Number(m[1]));
+    if (years.length) {
+      const latest = Math.max(...years);
+      if (latest <= year - 3) record("operations", "outdated website", 8, ev("outdated website", `Footer says © ${latest}`, p.url));
+    }
+  }
+
+  if (l.category && APPOINTMENT_CATEGORY.test(l.category)) {
+    record("workflows", "appointment-based business", 6, ev("appointment-based business", `Category: ${l.category}`));
+    const links = [...l.bookingLinks, ...pages.flatMap((p) => p.links ?? [])];
+    const bookable = links.some((x) => BOOKING_LINK.test(x)) || pages.some((p) => /\b(book (now|online|an appointment)|schedule (online|now)|online booking)\b/i.test(p.text ?? ""));
+    // Only claim "no online booking" when we actually looked at their site (or they have none).
+    if (!bookable && (!l.hasWebsite || pages.length))
+      record("software_interest", "no online booking", 12, ev("no online booking", l.hasWebsite ? "No online booking found on their website" : "No website, so customers can only book by phone"));
+  }
 }
 
 type Rule = { factor: FactorKey; signal: string; points: number; re: RegExp };
@@ -163,6 +214,8 @@ export function scoreOpportunity(input: OpportunityInput): OpportunityBreakdown 
   }
   if (input.engagementRate != null && input.engagementRate >= 0.03)
     record("audience", "engaged audience", 2, { source: "metrics", category: "observed", excerpt: `${(input.engagementRate * 100).toFixed(1)}% engagement on recent posts`, signal: "engaged audience" });
+
+  if (input.listing) listingSignals(input.listing, input.pages ?? [], record);
 
   for (const fact of input.facts ?? []) record(fact.factor, fact.signal, Math.min(10, FACTORS.find((x) => x.key === fact.factor)!.max), { source: "ai", category: fact.category, excerpt: fact.excerpt, url: fact.url ?? null, signal: fact.signal });
 

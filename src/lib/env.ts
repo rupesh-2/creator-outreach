@@ -15,6 +15,11 @@ export const env = {
   anthropicKey: () => process.env.ANTHROPIC_API_KEY,
   openaiKey: () => process.env.OPENAI_API_KEY,
   apifyToken: () => process.env.APIFY_TOKEN,
+  /** Spend cap per Apify run in USD (default $1). Apify rejects caps below $0.50 for pay-per-result actors. */
+  apifyMaxUsdPerRun: () => {
+    const n = Number(process.env.APIFY_MAX_USD_PER_RUN ?? "1");
+    return Number.isFinite(n) && n > 0 ? Math.max(0.5, n) : 1;
+  },
   resendKey: () => process.env.RESEND_API_KEY,
   emailFrom: () => process.env.EMAIL_FROM,
   cronSecret: () => req("CRON_SECRET"),

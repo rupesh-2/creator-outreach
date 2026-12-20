@@ -103,6 +103,31 @@ export const queueApifyProfiles = action(async ({ supabase, user }, fd) => {
   return `Queued Apify collection for ${handles.length} ${platform} profile(s). Process the queue from here or wait for the cron.`;
 });
 
+export const queueMapsSearch = action(async ({ supabase, user }, fd) => {
+  if (modes().scraping !== "apify") throw new OutreachBlocked(SCRAPING_DISABLED_MESSAGE);
+  const search = s(fd, "search");
+  const locations = s(fd, "locations").split(/\n|;/).map((l) => l.trim()).filter(Boolean);
+  const max = Math.round(Number(s(fd, "max") || 50));
+  if (!search || !locations.length) throw new Error("Enter a business type and at least one location.");
+  if (locations.length > 5) throw new Error("Max 5 locations per search (one Apify run each).");
+  if (!(max >= 1 && max <= 500)) throw new Error("Results per location must be between 1 and 500.");
+  // One run per location: the actor accepts a single location per run.
+  for (const location of locations)
+    await enqueue(supabase, user.id, "apify_maps", { search, location, max, contacts: fd.get("contacts") === "on", autoAnalyze: fd.get("autoAnalyze") === "on" });
+  return `Queued Google Maps search for "${search}" in ${locations.join(", ")}. Runs take a few minutes.`;
+});
+
+export const queueYoutubeSearch = action(async ({ supabase, user }, fd) => {
+  if (modes().scraping !== "apify") throw new OutreachBlocked(SCRAPING_DISABLED_MESSAGE);
+  const queries = s(fd, "queries").split(/\n|;/).map((q) => q.trim()).filter(Boolean);
+  const maxChannels = Math.round(Number(s(fd, "maxChannels") || 25));
+  if (!queries.length) throw new Error("Enter at least one search.");
+  if (queries.length > 10) throw new Error("Max 10 searches per run.");
+  if (!(maxChannels >= 1 && maxChannels <= 200)) throw new Error("Channels must be between 1 and 200.");
+  await enqueue(supabase, user.id, "apify_youtube_search", { queries, perQuery: 20, maxChannels, autoAnalyze: fd.get("autoAnalyze") === "on" });
+  return `Queued YouTube search for ${queries.length} quer${queries.length === 1 ? "y" : "ies"}; up to ${maxChannels} new channels will be collected.`;
+});
+
 export const queueApifyHashtag = action(async ({ supabase, user }, fd) => {
   if (modes().scraping !== "apify") throw new OutreachBlocked(SCRAPING_DISABLED_MESSAGE);
   const platform = parsePlatform(s(fd, "platform"));
@@ -299,11 +324,26 @@ export const saveCrmFields = action(async ({ supabase, user }, fd) => {
   const id = s(fd, "creatorId");
   const followUp = s(fd, "follow_up_at") || null;
   const { data: before } = await supabase.from("creators").select("notes, follow_up_at").eq("id", id).eq("owner_id", user.id).single();
-  await supabase
+  const money = (k: string) => {
+    const raw = s(fd, k);
+    if (!raw) return null;
+    const v = Number(raw.replace(/[$,\s]/g, ""));
+    if (!Number.isFinite(v) || v < 0) throw new Error("Enter amounts as positive numbers in USD.");
+    return Math.round(v * 100) / 100;
+  };
+  const { error } = await supabase
     .from("creators")
-    .update({ notes: s(fd, "notes") || null, collaboration_opportunities: s(fd, "collaboration_opportunities") || null, follow_up_at: followUp })
+    .update({
+      notes: s(fd, "notes") || null,
+      collaboration_opportunities: s(fd, "collaboration_opportunities") || null,
+      follow_up_at: followUp,
+      expected_value_usd: money("expected_value_usd"),
+      deal_value_usd: money("deal_value_usd"),
+      ...(fd.has("lost_reason") ? { lost_reason: s(fd, "lost_reason") || null } : {}),
+    })
     .eq("id", id)
     .eq("owner_id", user.id);
+  if (error) throw error;
   if (followUp && followUp !== before?.follow_up_at)
     await supabase.from("contact_events").insert({ owner_id: user.id, creator_id: id, type: "follow_up_set", body: `Follow-up set for ${followUp}` });
   return "Saved.";
@@ -362,6 +402,10 @@ export const saveSettings = action(async ({ supabase, user }, fd) => {
     outreach_model: s(fd, "outreach_model") || "claude-opus-5-5",
     apify_instagram_actor: s(fd, "apify_instagram_actor") || "apify/instagram-profile-scraper",
     apify_tiktok_actor: s(fd, "apify_tiktok_actor") || "clockworks/tiktok-profile-scraper",
+    apify_maps_actor: s(fd, "apify_maps_actor") || "compass/crawler-google-places",
+    apify_youtube_search_actor: s(fd, "apify_youtube_search_actor") || "streamers/youtube-scraper",
+    apify_youtube_channel_actor: s(fd, "apify_youtube_channel_actor") || "streamers/youtube-channel-scraper",
+    apify_max_results: Math.min(500, Math.max(1, Math.round(Number(s(fd, "apify_max_results") || 100)))),
     auto_draft: fd.get("auto_draft") === "on",
     auto_draft_min_score: Math.min(100, Math.max(0, Math.round(Number(s(fd, "auto_draft_min_score")) || 55))),
     auto_draft_proposition: (["mvp", "partnership", "open"].includes(s(fd, "auto_draft_proposition")) ? s(fd, "auto_draft_proposition") : "open"),

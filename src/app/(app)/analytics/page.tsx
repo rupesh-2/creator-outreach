@@ -32,7 +32,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   }
   const totalCost = [...costRows.values()].reduce((a, r) => a + r.cost, 0);
 
-  const RESPONDED = ["replied", "interested", "meeting_scheduled", "partnership_discussion", "collaborated", "not_interested"];
+  const RESPONDED = ["replied", "interested", "discovery_call_scheduled", "proposal_sent", "negotiation", "won", "lost"];
   const segment = (key: "platform" | "priority") => {
     const m = new Map<string, { contacted: number; responded: number }>();
     for (const c of byPlatform ?? []) {

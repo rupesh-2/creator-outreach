@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CreatorStatus } from "@/lib/types";
 
-const MEETING_OR_LATER: CreatorStatus[] = ["meeting_scheduled", "partnership_discussion", "collaborated"];
+const MEETING_OR_LATER: CreatorStatus[] = ["discovery_call_scheduled", "proposal_sent", "negotiation", "won"];
 
 export interface Funnel {
   discovered: number;
@@ -44,7 +44,7 @@ export async function funnel(db: SupabaseClient, ownerId: string, since?: string
   cs.filter((c) => MEETING_OR_LATER.includes(c.status)).forEach((c) => met.add(c.id));
 
   const contacted = cs.filter((c) => c.last_contacted_at).length;
-  const partnerships = cs.filter((c) => c.status === "collaborated").length;
+  const partnerships = cs.filter((c) => c.status === "won").length;
   const rate = (a: number, b: number) => (b ? a / b : null);
   return {
     discovered: cs.length,

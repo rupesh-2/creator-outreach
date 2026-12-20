@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handlesFromHashtagItems, normalizeInstagramProfiles, normalizeTiktokItems } from "./apify";
 import { parseCreatorsCsv } from "./csv";
-import { cleanHandle, num, rate } from "./normalize";
+import { cleanHandle, num, parsePlatform, parseProfileUrl, profileUrl, rate } from "./normalize";
 
 describe("normalize helpers", () => {
   it("parses compact numbers and rates", () => {
@@ -65,5 +65,37 @@ describe("apify normalisers", () => {
 
   it("extracts handles from hashtag results", () => {
     expect(handlesFromHashtagItems([{ ownerUsername: "A" }, { authorMeta: { name: "b" } }, { ownerUsername: "a" }]).sort()).toEqual(["a", "b"]);
+  });
+});
+
+describe("profile URLs across platforms", () => {
+  it("parses profile URLs into platform + handle + canonical URL", () => {
+    expect(parseProfileUrl("https://www.linkedin.com/in/Jane-Doe-123/?trk=x")).toEqual({ platform: "linkedin", handle: "in/jane-doe-123", profile_url: "https://www.linkedin.com/in/jane-doe-123/" });
+    expect(parseProfileUrl("uk.linkedin.com/company/Acme-Studio")).toMatchObject({ platform: "linkedin", handle: "company/acme-studio" });
+    expect(parseProfileUrl("https://youtube.com/@FitWithJane/videos")).toEqual({ platform: "youtube", handle: "fitwithjane", profile_url: "https://www.youtube.com/@fitwithjane" });
+    expect(parseProfileUrl("https://www.youtube.com/channel/UCabcDEF123")).toEqual({ platform: "youtube", handle: "channel/ucabcdef123", profile_url: "https://www.youtube.com/channel/UCabcDEF123" });
+    expect(parseProfileUrl("https://twitter.com/JaneBuilds")).toMatchObject({ platform: "x", handle: "janebuilds", profile_url: "https://x.com/janebuilds" });
+    expect(parseProfileUrl("https://www.tiktok.com/@cook_it?lang=en")).toMatchObject({ platform: "tiktok", handle: "cook_it" });
+    expect(parseProfileUrl("instagram.com/inkstudio.syd/")).toMatchObject({ platform: "instagram", handle: "inkstudio.syd" });
+    expect(parseProfileUrl("https://www.JaneFit.com.au/book?x=1")).toEqual({ platform: "website", handle: "janefit.com.au", profile_url: "https://janefit.com.au/" });
+  });
+  it("rejects posts, non-profile pages and non-URLs", () => {
+    expect(parseProfileUrl("https://www.instagram.com/p/Cabc123/")).toBeNull();
+    expect(parseProfileUrl("https://x.com/i/status/1")).toBeNull();
+    expect(parseProfileUrl("https://www.linkedin.com/feed/")).toBeNull();
+    expect(parseProfileUrl("https://www.youtube.com/watch?v=abc")).toBeNull();
+    expect(parseProfileUrl("just some words")).toBeNull();
+    expect(parseProfileUrl("localhost")).toBeNull();
+  });
+  it("cleans handles for every platform without breaking dotted Instagram names", () => {
+    expect(cleanHandle("jane.fit")).toBe("jane.fit");
+    expect(cleanHandle("https://www.linkedin.com/in/jane-doe/")).toBe("in/jane-doe");
+    expect(cleanHandle("in/Jane-Doe")).toBe("in/jane-doe");
+    expect(cleanHandle("youtube.com/@FitWithJane")).toBe("fitwithjane");
+  });
+  it("round-trips profile URLs and parses platform names", () => {
+    expect(profileUrl("linkedin", "jane-doe")).toBe("https://www.linkedin.com/in/jane-doe/");
+    expect(profileUrl("website", "janefit.com")).toBe("https://janefit.com/");
+    expect(["LinkedIn", "yt", "Twitter", "X", "Website", "ig"].map(parsePlatform)).toEqual(["linkedin", "youtube", "x", "x", "website", "instagram"]);
   });
 });

@@ -11,15 +11,16 @@ import { updateStatus } from "../actions";
 
 const COLUMNS: CreatorStatus[] = [
   "qualified",
-  "pending_review",
-  "approved",
+  "opportunity_identified",
+  "ready_for_review",
   "contacted",
   "replied",
   "interested",
-  "meeting_scheduled",
-  "partnership_discussion",
-  "collaborated",
-  "not_interested",
+  "discovery_call_scheduled",
+  "proposal_sent",
+  "negotiation",
+  "won",
+  "lost",
 ];
 
 export default async function PipelinePage({ searchParams }: PageProps<"/pipeline">) {
@@ -39,7 +40,7 @@ export default async function PipelinePage({ searchParams }: PageProps<"/pipelin
     <>
       <PageHeader title="CRM / Pipeline" description="Every relationship by stage. Change a stage from the card.">
         <Link href={all ? "/pipeline" : "/pipeline?all=1"} className="text-sm underline">
-          {all ? "Hide discovered/analyzed" : "Show all stages"}
+          {all ? "Hide discovered / research pending" : "Show all stages"}
         </Link>
       </PageHeader>
       <div className="-mx-4 overflow-x-auto px-4 pb-4 md:-mx-8 md:px-8">

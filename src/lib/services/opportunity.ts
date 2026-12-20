@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchWebPage, normalizeUrl } from "@/lib/ingestion/web";
 import { prospectScore, scoreOpportunity, type OpportunityBreakdown } from "@/lib/scoring/opportunity";
+import { recordScore } from "./score-history";
 
 /** Link-in-bio hubs: their outbound links (store, booking, site) are the real evidence. */
 const HUB = /(linktr\.ee|beacons\.ai|stan\.store|linkin\.bio|hoo\.be|campsite\.bio|bio\.link|lnk\.bio|msha\.ke|snipfeed\.co|tap\.bio|carrd\.co|withkoji\.com)/i;
@@ -83,20 +84,34 @@ export async function fetchCreatorWeb(db: SupabaseClient, ownerId: string, creat
 /** Recompute the Software Opportunity Score from everything stored for the creator. */
 export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, creatorId: string): Promise<OpportunityBreakdown> {
   const [{ data: c }, { data: posts }, { data: pages }, { data: adj }] = await Promise.all([
-    db.from("creators").select("bio, external_url, business_email, followers, engagement_rate, score").eq("id", creatorId).eq("owner_id", ownerId).single(),
+    db.from("creators").select("platform, niche, review_count, raw, bio, external_url, business_email, followers, engagement_rate, score, opportunity_score, opportunity_breakdown").eq("id", creatorId).eq("owner_id", ownerId).single(),
     db.from("creator_posts").select("caption, url, posted_at").eq("creator_id", creatorId).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
-    db.from("web_pages").select("url, final_url, text, links, status").eq("creator_id", creatorId).eq("status", "ok"),
+    db.from("web_pages").select("url, final_url, text, links, status").eq("creator_id", creatorId),
     db.from("score_adjustments").select("delta").eq("creator_id", creatorId).eq("score", "opportunity"),
   ]);
   if (!c) throw new Error("Creator not found");
+  const fetched = pages ?? [];
+  const okPages = fetched.filter((p) => p.status === "ok");
+  const raw = (c.raw ?? {}) as { bookingLinks?: string[]; reserveTableUrl?: string | null };
   const breakdown = scoreOpportunity({
+    listing:
+      c.platform === "google_maps"
+        ? {
+            category: c.niche,
+            reviewCount: c.review_count,
+            hasWebsite: !!c.external_url,
+            // "blocked" = robots.txt said no: the site works, we just didn't read it.
+            websiteFailed: !!c.external_url && fetched.length > 0 && fetched.every((p) => p.status === "error"),
+            bookingLinks: [...(raw.bookingLinks ?? []), ...(raw.reserveTableUrl ? [raw.reserveTableUrl] : [])],
+          }
+        : undefined,
     bio: c.bio,
     externalUrl: c.external_url,
     businessEmail: c.business_email,
     followers: c.followers,
     engagementRate: c.engagement_rate,
     captions: (posts ?? []).filter((p) => p.caption).map((p) => ({ text: p.caption as string, url: p.url, date: p.posted_at?.slice(0, 10) ?? null })),
-    pages: (pages ?? []).map((p) => ({ url: p.final_url ?? p.url, text: p.text, links: (p.links as string[]) ?? [] })),
+    pages: okPages.map((p) => ({ url: p.final_url ?? p.url, text: p.text, links: (p.links as string[]) ?? [] })),
     adjustment: (adj ?? []).reduce((a, r) => a + r.delta, 0),
   });
   await db
@@ -110,5 +125,8 @@ export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, cr
     })
     .eq("id", creatorId)
     .eq("owner_id", ownerId);
+  const prevVersion = (c.opportunity_breakdown as { version?: number } | null)?.version;
+  if (c.opportunity_score !== breakdown.total || prevVersion !== breakdown.version)
+    await recordScore(db, ownerId, creatorId, "opportunity", breakdown.version, breakdown.total, breakdown);
   return breakdown;
 }

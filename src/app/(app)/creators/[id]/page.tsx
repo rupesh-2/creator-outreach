@@ -17,7 +17,7 @@ import type { AnalysisResult } from "@/lib/ai/analysis";
 import type { Evidence } from "@/lib/ai/evidence";
 import { compact, date, dateTime, pct } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
-import { CREATOR_STATUSES, STATUS_LABELS, type Creator, type CreatorPost, type Message } from "@/lib/types";
+import { CREATOR_STATUSES, PLATFORM_LABELS, STATUS_LABELS, type Creator, type CreatorPost, type Message } from "@/lib/types";
 import { addNote, analyze, markDoNotContact, recordReply, saveCrmFields, updateStatus } from "../../actions";
 
 export default async function CreatorPage({ params }: PageProps<"/creators/[id]">) {
@@ -35,6 +35,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
     supabase.from("score_adjustments").select("delta, reason, created_at").eq("creator_id", id).order("created_at", { ascending: false }),
   ]);
   const dnc = c.status === "do_not_contact";
+  const biz = c.platform === "google_maps";
   const sb = c.score_breakdown;
 
   return (
@@ -42,19 +43,39 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">@{c.handle}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">{biz ? c.display_name ?? c.handle : `@${c.handle}`}</h1>
             <a href={c.profile_url} target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground">
               <ExternalLink className="size-4" />
             </a>
           </div>
           <p className="text-sm text-muted-foreground">
-            {c.display_name} · {c.platform} {c.business_email && <>· {c.business_email}</>}
+            {biz ? (
+              <>
+                {[c.niche, c.address].filter(Boolean).join(" · ")}
+                {c.phone && <> · {c.phone}</>}
+                {c.business_email && <> · {c.business_email}</>}
+                {c.external_url ? (
+                  <>
+                    {" · "}
+                    <a href={c.external_url} target="_blank" rel="noreferrer" className="underline">
+                      website
+                    </a>
+                  </>
+                ) : (
+                  " · no website"
+                )}
+              </>
+            ) : (
+              <>
+                {c.display_name} · {PLATFORM_LABELS[c.platform]} {c.business_email && <>· {c.business_email}</>}
+              </>
+            )}
           </p>
           <div className="mt-2 flex items-center gap-2">
             <StatusBadge status={c.status} />
             <span className="text-xs text-muted-foreground">Opportunity</span>
             <OpportunityBadge priority={c.opportunity_priority} score={c.opportunity_score} />
-            <span className="text-xs text-muted-foreground">Quality</span>
+            <span className="text-xs text-muted-foreground">{biz ? "Fit" : "Quality"}</span>
             <PriorityBadge priority={c.priority} score={c.score} />
           </div>
         </div>
@@ -85,6 +106,14 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
         </div>
       </div>
 
+      {biz ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Stat label="Google reviews" value={compact(c.review_count)} />
+          <Stat label="Rating" value={c.rating != null ? `${Number(c.rating).toFixed(1)}★` : "—"} />
+          <Stat label="Website" value={<span className="text-base">{c.external_url ? "Yes" : "None listed"}</span>} />
+          <Stat label="Last contacted" value={<span className="text-base">{date(c.last_contacted_at)}</span>} hint={`follow-up ${date(c.follow_up_at)}`} />
+        </div>
+      ) : (
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Stat label="Followers" value={compact(c.followers)} hint={`following ${compact(c.following)}`} />
         <Stat label="Median views" value={compact(c.median_views)} hint={`avg ${compact(c.avg_views)}`} />
@@ -93,8 +122,9 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
         <Stat label="Total posts" value={compact(c.total_posts)} />
         <Stat label="Last contacted" value={<span className="text-base">{date(c.last_contacted_at)}</span>} hint={`follow-up ${date(c.follow_up_at)}`} />
       </div>
+      )}
 
-      {c.bio && <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm whitespace-pre-line">{c.bio}</p>}
+      {c.bio && !biz && <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm whitespace-pre-line">{c.bio}</p>}
       <p className="mt-2 text-xs text-muted-foreground">
         Source: {c.data_source}
         {c.source_ref ? ` (${c.source_ref})` : ""} · collected {dateTime(c.collected_at)} · permission: {c.data_permission}
@@ -213,6 +243,22 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
                   <Label className="text-xs">Follow-up date</Label>
                   <Input type="date" name="follow_up_at" defaultValue={c.follow_up_at ?? ""} />
                 </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Expected budget (USD)</Label>
+                    <Input type="number" name="expected_value_usd" min={0} step="1" defaultValue={c.expected_value_usd ?? ""} placeholder="e.g. 800" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Actual project value (USD)</Label>
+                    <Input type="number" name="deal_value_usd" min={0} step="1" defaultValue={c.deal_value_usd ?? ""} placeholder="when won" />
+                  </div>
+                </div>
+                {(c.status === "lost" || c.lost_reason) && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Lost reason</Label>
+                    <Input name="lost_reason" defaultValue={c.lost_reason ?? ""} placeholder="e.g. no budget, went with someone else" />
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <Label className="text-xs">Collaboration opportunities</Label>
                   <Textarea name="collaboration_opportunities" rows={4} defaultValue={c.collaboration_opportunities ?? ""} />

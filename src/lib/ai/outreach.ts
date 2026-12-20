@@ -43,7 +43,8 @@ Channel recommendation: prefer email when a public business email exists (it is 
 export function availableChannels(c: Creator): MessageChannel[] {
   const ch: MessageChannel[] = [];
   if (c.business_email) ch.push("email");
-  ch.push(c.platform === "instagram" ? "instagram_dm" : "tiktok_dm");
+  const dm: Partial<Record<Creator["platform"], MessageChannel>> = { instagram: "instagram_dm", tiktok: "tiktok_dm", linkedin: "linkedin_message", x: "x_dm" };
+  if (dm[c.platform]) ch.push(dm[c.platform]!);
   return ch;
 }
 

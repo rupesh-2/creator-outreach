@@ -5,7 +5,7 @@ import { isEmailAllowed } from "@/lib/modes";
 import { createClient } from "@/lib/supabase/server";
 
 const COLUMNS =
-  "platform,handle,profile_url,display_name,country,language,followers,following,median_views,avg_views,engagement_rate,posts_last_30d,last_posted_at,business_email,niche,score,priority,status,last_contacted_at,follow_up_at,data_source,source_ref,collected_at,notes";
+  "platform,handle,profile_url,display_name,country,language,followers,following,median_views,avg_views,engagement_rate,posts_last_30d,last_posted_at,business_email,niche,score,priority,opportunity_score,opportunity_priority,location_confidence,status,expected_value_usd,deal_value_usd,lost_reason,closed_at,last_contacted_at,follow_up_at,data_source,source_ref,collected_at,notes";
 
 export async function GET(req: NextRequest) {
   const supabase = await createClient();

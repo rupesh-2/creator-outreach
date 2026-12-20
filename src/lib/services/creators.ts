@@ -2,9 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NormalizedCreator } from "@/lib/ingestion/normalize";
 import { inferRegion } from "@/lib/ingestion/region";
 import { aggregate, type AggregateMetrics } from "@/lib/scoring/metrics";
+import { scoreBusiness } from "@/lib/scoring/business";
 import { scoreCreator } from "@/lib/scoring/score";
-import type { Creator, CreatorPost, CreatorStatus, DataSource, Settings } from "@/lib/types";
+import { PRE_CONTACT_STATUSES, type Creator, type CreatorPost, type CreatorStatus, type DataSource, type Settings } from "@/lib/types";
 import { rescoreOpportunity } from "./opportunity";
+import { QUALITY_SCORE_VERSION, recordScore } from "./score-history";
 import { getSettings } from "./settings";
 
 export interface ImportSummary {
@@ -56,9 +58,15 @@ export async function upsertCreators(
           business_email: c.business_email,
           external_url: c.external_url,
           niche: c.niche,
+          phone: c.business?.phone,
+          address: c.business?.address,
+          rating: c.business?.rating,
+          review_count: c.business?.review_count,
+          permanently_closed: c.business?.permanently_closed,
           raw: c.raw ?? null,
           country: region.country,
           country_evidence: region.country ? region.evidence : null,
+          location_confidence: region.country ? region.confidence : null,
           language: region.language,
         }).filter(([, v]) => v !== null && v !== undefined),
       );
@@ -139,7 +147,7 @@ export async function rescoreCreator(
     .maybeSingle();
   const aiNiche: string | undefined = latest?.result?.niche?.value;
 
-  const breakdown = scoreCreator(
+  const breakdown = c.platform === "google_maps" ? scoreBusiness(c) : scoreCreator(
     {
       followers: c.followers,
       following: c.following,
@@ -165,11 +173,12 @@ export async function rescoreCreator(
     scored_at: new Date().toISOString(),
   };
   await db.from("creators").update(update).eq("id", creatorId).eq("owner_id", ownerId);
+  if (c.score !== breakdown.total) await recordScore(db, ownerId, creatorId, "quality", QUALITY_SCORE_VERSION, breakdown.total, breakdown);
   // Keep the independent Software Opportunity Score (and the combined prospect score) in step.
   await rescoreOpportunity(db, ownerId, creatorId);
 
-  // Analyzed creators that score medium/high become qualified.
-  if (c.status === "analyzed" && breakdown.priority !== "low") await setStatus(db, ownerId, creatorId, "qualified", c.status);
+  // Researched leads that score medium/high become qualified (Phase 3 moves this to the opportunity score).
+  if (c.status === "research_pending" && breakdown.priority !== "low") await setStatus(db, ownerId, creatorId, "qualified", c.status);
   return breakdown;
 }
 
@@ -179,11 +188,18 @@ export async function setStatus(db: SupabaseClient, ownerId: string, creatorId: 
     from = data?.status;
   }
   if (from === to) return;
-  await db.from("creators").update({ status: to }).eq("id", creatorId).eq("owner_id", ownerId);
+  // Won/lost close the deal (closed_at feeds revenue and win-rate reporting); moving back out of them reopens it.
+  const closing = to === "won" || to === "lost";
+  const reopening = (from === "won" || from === "lost") && !closing;
+  await db
+    .from("creators")
+    .update({ status: to, ...(closing ? { closed_at: new Date().toISOString() } : reopening ? { closed_at: null } : {}) })
+    .eq("id", creatorId)
+    .eq("owner_id", ownerId);
   await db.from("contact_events").insert({ owner_id: ownerId, creator_id: creatorId, type: "status_change", from_status: from, to_status: to, body });
 }
 
-const EARLY: CreatorStatus[] = ["discovered", "analyzed", "qualified", "pending_review", "approved"];
+const EARLY = PRE_CONTACT_STATUSES;
 /** Move forward automatically only from early pipeline stages; never overwrite a manual later status. */
 export async function advanceStatus(db: SupabaseClient, ownerId: string, creatorId: string, to: CreatorStatus) {
   const { data } = await db.from("creators").select("status").eq("id", creatorId).eq("owner_id", ownerId).single();

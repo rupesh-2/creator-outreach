@@ -1,18 +1,43 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
-import { getDatasetItems, getRun, handlesFromHashtagItems, hashtagInput, normalizeApifyItems, profileInput, startActorRun } from "@/lib/ingestion/apify";
+import {
+  channelsFromYoutubeSearch,
+  getDatasetItems,
+  getRun,
+  handlesFromHashtagItems,
+  hashtagInput,
+  mapsInput,
+  normalizeApifyItems,
+  normalizeMapsItems,
+  normalizeYoutubeItems,
+  profileInput,
+  startActorRun,
+  youtubeChannelInput,
+  youtubeSearchInput,
+} from "@/lib/ingestion/apify";
 import { inTargetRegion } from "@/lib/ingestion/region";
 import { analyzeCreator, generateOutreach, type OutreachOptions } from "@/lib/services/ai";
-import { upsertCreators } from "@/lib/services/creators";
+import { upsertCreators, type ImportSummary } from "@/lib/services/creators";
 import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
 import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
-import type { Platform } from "@/lib/types";
+import type { Platform, Settings } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import { AI_DISABLED_MESSAGE, EMAIL_MANUAL_MESSAGE, SCRAPING_DISABLED_MESSAGE, allowedEmails, isEmailAllowed, modes } from "@/lib/modes";
 
-export type JobType = "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web";
+export type JobType =
+  | "apify_profiles"
+  | "apify_hashtag"
+  | "apify_maps"
+  | "apify_youtube_search"
+  | "apify_youtube_channels"
+  | "analyze"
+  | "outreach"
+  | "send_email"
+  | "fetch_web";
+
+const APIFY_JOBS: JobType[] = ["apify_profiles", "apify_hashtag", "apify_maps", "apify_youtube_search", "apify_youtube_channels"];
 
 export interface Job {
   id: string;
@@ -48,7 +73,7 @@ async function runApify(db: SupabaseClient, job: Job, actor: string, input: unkn
   if (!token) throw new Error("APIFY_TOKEN is not set");
   const p = job.payload;
   if (!p.runId) {
-    const { runId } = await startActorRun(token, actor, input);
+    const { runId } = await startActorRun(token, actor, input, env.apifyMaxUsdPerRun());
     return new Reschedule({ ...p, runId, polls: 0 }, 45);
   }
   const run = await getRun(token, String(p.runId));
@@ -61,6 +86,25 @@ async function runApify(db: SupabaseClient, job: Job, actor: string, input: unkn
   throw new Error(`Apify run ${p.runId} ended with status ${run.status}`);
 }
 
+/**
+ * After an import: queue AI analysis (only in target countries, only if AI is on) and website research for every
+ * lead with a site. Website research is free and feeds the Software Opportunity Score.
+ */
+async function afterImport(db: SupabaseClient, owner: string, jobId: string, settings: Settings, summary: ImportSummary, autoAnalyze: boolean) {
+  const targets = settings.target_countries ?? [];
+  const { data: rows } = await db.from("creators").select("id, country, language, external_url, bio").in("id", summary.ids);
+  let skippedRegion = 0;
+  for (const r of rows ?? []) {
+    if (!inTargetRegion(r, targets)) {
+      skippedRegion++;
+      continue;
+    }
+    if (autoAnalyze && modes().ai !== "disabled") await enqueue(db, owner, "analyze", { creatorId: r.id, parentId: jobId });
+    if (r.external_url || /\.[a-z]{2,}\//i.test(r.bio ?? "")) await enqueue(db, owner, "fetch_web", { creatorId: r.id, parentId: jobId });
+  }
+  return { ...summary, skippedRegion };
+}
+
 /** A job that can't succeed under the current configuration: fail it now instead of retrying. */
 const final = (message: string) => Object.assign(new Error(message), { retryable: false });
 
@@ -68,7 +112,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
   const owner = job.owner_id;
   const p = job.payload;
   const mode = modes();
-  if ((job.type === "apify_profiles" || job.type === "apify_hashtag") && mode.scraping !== "apify") throw final(SCRAPING_DISABLED_MESSAGE);
+  if (APIFY_JOBS.includes(job.type) && mode.scraping !== "apify") throw final(SCRAPING_DISABLED_MESSAGE);
   if ((job.type === "analyze" || job.type === "outreach") && mode.ai === "disabled") throw final(AI_DISABLED_MESSAGE);
   switch (job.type) {
     case "apify_profiles": {
@@ -79,25 +123,38 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
       if (items instanceof Reschedule) return items;
       const creators = normalizeApifyItems(platform, items as Record<string, unknown>[]);
       const summary = await upsertCreators(db, owner, creators, "apify", `apify:${p.runId}`);
-      let skippedRegion = 0;
-      if (p.autoAnalyze && mode.ai !== "disabled") {
-        // Only spend LLM quota on creators in the target countries (Settings → Target countries).
-        const targets = settings.target_countries ?? [];
-        const { data: rows } = await db.from("creators").select("id, country, language").in("id", summary.ids);
-        for (const r of rows ?? []) {
-          if (inTargetRegion(r, targets)) await enqueue(db, owner, "analyze", { creatorId: r.id, parentId: job.id });
-          else skippedRegion++;
-        }
-      }
-      // Website / link-in-bio research feeds the Software Opportunity Score. No AI quota used.
-      const { data: withSite } = await db
-        .from("creators")
-        .select("id, country, language, external_url, bio")
-        .in("id", summary.ids);
-      for (const r of withSite ?? [])
-        if ((r.external_url || /\.[a-z]{2,}\//i.test(r.bio ?? "")) && inTargetRegion(r, settings.target_countries ?? []))
-          await enqueue(db, owner, "fetch_web", { creatorId: r.id, parentId: job.id });
-      return { ...summary, skippedRegion };
+      return afterImport(db, owner, job.id, settings, summary, !!p.autoAnalyze);
+    }
+    case "apify_maps": {
+      const settings = await getSettings(db, owner);
+      const max = Math.min(Number(p.max ?? 50), settings.apify_max_results);
+      const items = await runApify(db, job, settings.apify_maps_actor, mapsInput(String(p.search), String(p.location), max, !!p.contacts));
+      if (items instanceof Reschedule) return items;
+      const leads = normalizeMapsItems(items as Record<string, unknown>[]).filter((b) => !b.business?.permanently_closed);
+      const summary = await upsertCreators(db, owner, leads, "apify", `apify:${p.runId}`);
+      return { search: `${p.search} in ${p.location}`, ...(await afterImport(db, owner, job.id, settings, summary, !!p.autoAnalyze)) };
+    }
+    case "apify_youtube_search": {
+      const settings = await getSettings(db, owner);
+      const queries = p.queries as string[];
+      const items = await runApify(db, job, settings.apify_youtube_search_actor, youtubeSearchInput(queries, Number(p.perQuery ?? 20)));
+      if (items instanceof Reschedule) return items;
+      const channels = channelsFromYoutubeSearch(items as Record<string, unknown>[]);
+      const maxNew = Math.min(Number(p.maxChannels ?? 25), settings.apify_max_results);
+      // Skip channels we already have: no need to pay to collect them again.
+      const { data: known } = await db.from("creators").select("profile_url").eq("owner_id", owner).eq("platform", "youtube");
+      const knownUrls = new Set((known ?? []).map((k) => k.profile_url));
+      const fresh = channels.filter((u) => !knownUrls.has(u)).slice(0, maxNew);
+      if (fresh.length) await enqueue(db, owner, "apify_youtube_channels", { channels: fresh, autoAnalyze: !!p.autoAnalyze, parentId: job.id });
+      return { found: channels.length, queuedForEnrichment: fresh.length };
+    }
+    case "apify_youtube_channels": {
+      const settings = await getSettings(db, owner);
+      const items = await runApify(db, job, settings.apify_youtube_channel_actor, youtubeChannelInput(p.channels as string[]));
+      if (items instanceof Reschedule) return items;
+      const channels = normalizeYoutubeItems(items as Record<string, unknown>[]);
+      const summary = await upsertCreators(db, owner, channels, "apify", `apify:${p.runId}`);
+      return afterImport(db, owner, job.id, settings, summary, !!p.autoAnalyze);
     }
     case "apify_hashtag": {
       const platform = p.platform as Platform;
@@ -158,7 +215,7 @@ export async function queueEmailSend(db: SupabaseClient, owner: string, messageI
   return true;
 }
 
-const DRAFTABLE: string[] = ["discovered", "analyzed", "qualified"];
+const DRAFTABLE: string[] = ["discovered", "research_pending", "qualified", "opportunity_identified"];
 
 /**
  * Auto-draft pipeline: once a creator is analysed, queue outreach drafts if they score high enough

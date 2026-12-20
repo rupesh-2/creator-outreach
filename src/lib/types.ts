@@ -1,42 +1,70 @@
-export const PLATFORMS = ["instagram", "tiktok"] as const;
+export const PLATFORMS = ["google_maps", "youtube", "linkedin", "instagram", "tiktok", "x", "website"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
+export const PLATFORM_LABELS: Record<Platform, string> = {
+  google_maps: "Google Maps",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  instagram: "Instagram",
+  tiktok: "TikTok",
+  x: "X",
+  website: "Website",
+};
+
+/** The 14-stage lead pipeline, in order. */
 export const CREATOR_STATUSES = [
   "discovered",
-  "analyzed",
+  "research_pending",
   "qualified",
-  "pending_review",
-  "approved",
+  "opportunity_identified",
+  "ready_for_review",
   "contacted",
   "replied",
   "interested",
-  "meeting_scheduled",
-  "partnership_discussion",
-  "collaborated",
-  "not_interested",
+  "discovery_call_scheduled",
+  "proposal_sent",
+  "negotiation",
+  "won",
+  "lost",
   "do_not_contact",
 ] as const;
 export type CreatorStatus = (typeof CREATOR_STATUSES)[number];
 
 export const STATUS_LABELS: Record<CreatorStatus, string> = {
   discovered: "Discovered",
-  analyzed: "Analyzed",
+  research_pending: "Research pending",
   qualified: "Qualified",
-  pending_review: "Pending review",
-  approved: "Approved",
+  opportunity_identified: "Opportunity identified",
+  ready_for_review: "Ready for review",
   contacted: "Contacted",
   replied: "Replied",
   interested: "Interested",
-  meeting_scheduled: "Meeting scheduled",
-  partnership_discussion: "Partnership discussion",
-  collaborated: "Collaborated",
-  not_interested: "Not interested",
+  discovery_call_scheduled: "Discovery call scheduled",
+  proposal_sent: "Proposal sent",
+  negotiation: "Negotiation",
+  won: "Won",
+  lost: "Lost",
   do_not_contact: "Do not contact",
+};
+
+/** Before first contact: automation may move a lead forward through these, never backward or past them. */
+export const PRE_CONTACT_STATUSES: CreatorStatus[] = ["discovered", "research_pending", "qualified", "opportunity_identified", "ready_for_review"];
+/** In conversation: follow-ups apply, counted as active relationships. */
+export const ACTIVE_STATUSES: CreatorStatus[] = ["contacted", "replied", "interested", "discovery_call_scheduled", "proposal_sent", "negotiation"];
+/** Closed or blocked: no outreach. */
+export const CLOSED_STATUSES: CreatorStatus[] = ["won", "lost", "do_not_contact"];
+
+export type LocationConfidence = "confirmed" | "strong" | "possible" | "unknown";
+export const LOCATION_CONFIDENCE_LABELS: Record<LocationConfidence, string> = {
+  confirmed: "Confirmed",
+  strong: "Strong evidence",
+  possible: "Possible",
+  unknown: "Unknown",
 };
 
 export type Priority = "high" | "medium" | "low";
 export type DataSource = "csv" | "manual" | "apify" | "api" | "creator_submitted";
-export type MessageChannel = "instagram_dm" | "tiktok_dm" | "email";
+export type MessageChannel = "instagram_dm" | "tiktok_dm" | "email" | "linkedin_message" | "x_dm";
 export type MessageKind = "initial" | "follow_up" | "reply";
 export type MessageState = "draft" | "approved" | "sent" | "received" | "discarded";
 
@@ -65,6 +93,12 @@ export interface Creator {
   profile_url: string;
   country: string | null;
   country_evidence: string | null;
+  location_confidence: LocationConfidence;
+  prospect_id: string | null;
+  lost_reason: string | null;
+  expected_value_usd: number | null;
+  deal_value_usd: number | null;
+  closed_at: string | null;
   language: "en" | "other" | null;
   display_name: string | null;
   bio: string | null;
@@ -74,6 +108,12 @@ export interface Creator {
   business_email: string | null;
   external_url: string | null;
   niche: string | null;
+  /** Google Maps listing fields; null for creators. */
+  phone: string | null;
+  address: string | null;
+  rating: number | null;
+  review_count: number | null;
+  permanently_closed: boolean;
   avg_views: number | null;
   median_views: number | null;
   engagement_rate: number | null;
@@ -148,10 +188,42 @@ export interface Settings {
   outreach_model: string;
   apify_instagram_actor: string;
   apify_tiktok_actor: string;
+  apify_maps_actor: string;
+  apify_youtube_search_actor: string;
+  apify_youtube_channel_actor: string;
+  apify_max_results: number;
   auto_draft: boolean;
   auto_draft_min_score: number;
   auto_draft_proposition: "mvp" | "partnership" | "open";
   auto_draft_include_budget: boolean;
   email_signature: string;
   target_countries: string[];
+}
+
+export type EvidenceCategory = "confirmed" | "observed" | "hypothesis";
+export type EvidenceRecordSource = "bio" | "caption" | "website" | "link" | "metrics" | "profile" | "manual" | "import" | "ai";
+
+export interface EvidenceRecord {
+  id: string;
+  creator_id: string;
+  category: EvidenceCategory;
+  source: EvidenceRecordSource;
+  factor: string | null;
+  signal: string | null;
+  excerpt: string;
+  url: string | null;
+  evidence_date: string | null;
+  confidence: "high" | "medium" | "low";
+  created_by: "user" | "system" | "ai";
+  created_at: string;
+}
+
+export interface Prospect {
+  id: string;
+  name: string;
+  business_name: string | null;
+  website_domain: string | null;
+  email: string | null;
+  notes: string | null;
+  created_at: string;
 }

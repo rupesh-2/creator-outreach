@@ -22,7 +22,7 @@ The app runs at $0 out of the box. Everything that can cost money or touch third
 | Variable | Default | Meaning |
 |---|---|---|
 | `AI_MODE` | `disabled` | `free` uses only free providers (Groq, Cerebras, NVIDIA, OpenRouter `:free`, custom/local). `paid` also allows Anthropic, OpenAI, DeepSeek, but only with `PAID_INTEGRATIONS_ENABLED=true`. Free mode makes one attempt per request (falling back across providers) and never retries a failed job. |
-| `SCRAPING_MODE` | `manual` | `apify` enables Apify collection (free plan = $5/month credit, hard stop). |
+| `SCRAPING_MODE` | `apify` | Lead search through Apify: Google Maps businesses and YouTube channels. Needs `APIFY_TOKEN`. Each run is capped by `APIFY_MAX_USD_PER_RUN` (default $1) and by Settings → Max results per Apify run. `manual` turns it off. |
 | `EMAIL_MODE` | `manual` | Approved emails are opened in your mail app or copied, then marked sent. `resend` sends through Resend (free: 100/day, 3,000/month). |
 | `PAID_INTEGRATIONS_ENABLED` | `false` | Master switch for anything billed per use. |
 | `AI_ALLOW_TRAINING_PROVIDERS` | `false` | Gemini and Mistral free tiers may train on prompts, which contain prospect data. |
@@ -32,7 +32,7 @@ Hosting notes: Supabase Free pauses a project after about a week of low activity
 
 ## Daily workflow
 
-1. **Discovery**: import a CSV, add creators by hand, or queue Apify collection (by handle, or by hashtag discovery). Each creator is scored 0–100 on import.
+1. **Discovery**: search Google Maps ("dentist" in "Austin, TX, USA") or YouTube through Apify. Businesses get a Fit score (reviews, rating, contact details) and an Opportunity score (no website, outdated or insecure site, no online booking). Their websites are checked for free after import. CSV and manual entry remain as fallbacks.
 2. **AI Analysis**: queue analysis for medium/high scorers. Analysis can move a creator to *Qualified* (its niche signal feeds the score).
 3. **Message Generator**: generate the Instagram DM, TikTok message, email, follow-up, and the "why this creator" explanation. Fix anything flagged, then approve.
 4. **Outreach Inbox**: by default you send everything yourself: open an approved email in your mail app (or copy it), send DMs on the platform, then mark each sent. With `EMAIL_MODE=resend`, approved emails go out through Resend with an unsubscribe link and a daily cap.

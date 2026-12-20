@@ -4,6 +4,7 @@ import { AppNav, NavLinks } from "@/components/app-nav";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/supabase/server";
 import { signOut } from "../login/actions";
+import { ACTIVE_STATUSES } from "@/lib/types";
 
 // AI generation runs inside server actions on these pages.
 export const maxDuration = 300;
@@ -42,12 +43,12 @@ async function NavWithCounts() {
   const { supabase } = await requireUser();
   const today = new Date().toISOString().slice(0, 10);
   const [{ count: review }, { count: followUps }, { count: jobs }] = await Promise.all([
-    supabase.from("creators").select("id", { count: "exact", head: true }).eq("status", "pending_review"),
+    supabase.from("creators").select("id", { count: "exact", head: true }).eq("status", "ready_for_review"),
     supabase
       .from("creators")
       .select("id", { count: "exact", head: true })
       .lte("follow_up_at", today)
-      .in("status", ["contacted", "replied", "interested", "meeting_scheduled", "partnership_discussion"]),
+      .in("status", ACTIVE_STATUSES),
     supabase.from("jobs").select("id", { count: "exact", head: true }).in("status", ["queued", "running"]),
   ]);
   return <AppNav counts={{ review: review ?? 0, followUps: followUps ?? 0, jobs: jobs ?? 0 }} />;

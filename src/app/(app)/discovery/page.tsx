@@ -11,13 +11,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { integrations } from "@/lib/env";
+import { env, integrations } from "@/lib/env";
 import { compact, date, pct } from "@/lib/format";
 import { creatorQuery, type CreatorFilters } from "@/lib/services/creator-query";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
-import { CREATOR_STATUSES, STATUS_LABELS, type Creator } from "@/lib/types";
-import { addCreatorManual, bulkAnalyze, importCsv, processQueue, queueApifyHashtag, queueApifyProfiles, rescoreAll } from "../actions";
+import { CREATOR_STATUSES, LOCATION_CONFIDENCE_LABELS, PLATFORM_LABELS, PLATFORMS, STATUS_LABELS, type Creator } from "@/lib/types";
+import { addCreatorManual, bulkAnalyze, importCsv, processQueue, queueMapsSearch, queueYoutubeSearch, rescoreAll } from "../actions";
 
 const PAGE = 100;
 
@@ -25,7 +25,10 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
   const f = (await searchParams) as CreatorFilters;
   const { supabase, user } = await requireUser();
   const page = Math.max(0, Number(f.page ?? 0));
-  const targets = (await getSettings(supabase, user.id)).target_countries ?? [];
+  const settings = await getSettings(supabase, user.id);
+  const targets = settings.target_countries ?? [];
+  const maxResults = settings.apify_max_results ?? 100;
+  const apifyCap = env.apifyMaxUsdPerRun();
   const { data, count } = await creatorQuery(supabase, f, "*", targets).range(page * PAGE, page * PAGE + PAGE - 1);
   const creators = (data ?? []) as unknown as Creator[];
   const apify = integrations().apify;
@@ -33,7 +36,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
 
   return (
     <>
-      <PageHeader title="Influencer Discovery" description="Import creators, then qualify them with the scoring engine and AI analysis.">
+      <PageHeader title="Lead Discovery" description="Find local businesses on Google Maps and creators on YouTube, then rank them by how much they need software.">
         <ActionForm action={rescoreAll}>
           <SubmitButton variant="outline" size="sm" pendingText="Rescoring…">
             Rescore all
@@ -46,13 +49,62 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
 
       <Card className="mb-6">
         <CardContent className="pt-0">
-          <Tabs defaultValue="csv">
+          <Tabs defaultValue="maps">
             <TabsList className="h-auto flex-wrap">
+              <TabsTrigger value="maps">Google Maps businesses</TabsTrigger>
+              <TabsTrigger value="youtube">YouTube channels</TabsTrigger>
               <TabsTrigger value="csv">CSV import</TabsTrigger>
               <TabsTrigger value="manual">Add manually</TabsTrigger>
-              <TabsTrigger value="apify">Apify: profiles</TabsTrigger>
-              <TabsTrigger value="hashtag">Apify: hashtag discovery</TabsTrigger>
             </TabsList>
+
+            <TabsContent value="maps" className="pt-4">
+              {!apify && <ApifyMissing />}
+              <ActionForm action={queueMapsSearch} className="grid gap-3 lg:grid-cols-[1fr_1fr_140px_auto]" resetOnSuccess>
+                <Field label="Business type">
+                  <Input name="search" placeholder="dentist" required />
+                </Field>
+                <Field label="Locations (one per line, max 5)">
+                  <Textarea name="locations" rows={2} placeholder={"Austin, TX, USA\nBrisbane, QLD, Australia"} required />
+                </Field>
+                <Field label="Results per location">
+                  <Input name="max" type="number" defaultValue={50} min={1} max={maxResults} />
+                </Field>
+                <div className="flex flex-col justify-end gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="contacts" defaultChecked /> Find emails
+                  </label>
+                  <SubmitButton disabled={!apify}>Search Google Maps</SubmitButton>
+                </div>
+              </ActionForm>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Pick appointment-based businesses (dentists, salons, physios, gyms, tattoo studios, med spas): they gain the most from a website or online booking. Cost is about $0.004 per business,
+                plus $0.002 when &ldquo;Find emails&rdquo; reads their website. Each run stops at ${apifyCap} (APIFY_MAX_USD_PER_RUN). Closed businesses are skipped; websites are then checked for free to score the opportunity.
+              </p>
+              <QueueRunner />
+            </TabsContent>
+
+            <TabsContent value="youtube" className="pt-4">
+              {!apify && <ApifyMissing />}
+              <ActionForm action={queueYoutubeSearch} className="grid gap-3 lg:grid-cols-[1fr_160px_auto]" resetOnSuccess>
+                <Field label="Searches (one per line, max 10)">
+                  <Textarea name="queries" rows={2} placeholder={"online fitness coach\nhow I run my bakery business"} required />
+                </Field>
+                <Field label="Max new channels">
+                  <Input name="maxChannels" type="number" defaultValue={25} min={1} max={Math.min(200, maxResults)} />
+                </Field>
+                <div className="flex flex-col justify-end gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="autoAnalyze" /> Auto-analyze
+                  </label>
+                  <SubmitButton disabled={!apify}>Search YouTube</SubmitButton>
+                </div>
+              </ActionForm>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Searches videos (20 per search), then collects the channels you don&apos;t have yet with their 10 newest videos. Search for creators who sell something (courses, coaching, products), not
+                general topics. Cost is about $0.004 per search result and $0.0013 per channel video.
+              </p>
+              <QueueRunner />
+            </TabsContent>
 
             <TabsContent value="csv" className="pt-4">
               <ActionForm action={importCsv} className="flex flex-wrap items-end gap-3" resetOnSuccess>
@@ -74,9 +126,12 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
             <TabsContent value="manual" className="pt-4">
               <ActionForm action={addCreatorManual} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" resetOnSuccess>
                 <Field label="Platform">
-                  <NativeSelect name="platform" required defaultValue="instagram">
-                    <option value="instagram">Instagram</option>
-                    <option value="tiktok">TikTok</option>
+                  <NativeSelect name="platform" required defaultValue="linkedin">
+                    {PLATFORMS.map((p) => (
+                      <option key={p} value={p}>
+                        {PLATFORM_LABELS[p]}
+                      </option>
+                    ))}
                   </NativeSelect>
                 </Field>
                 <Field label="Handle *">
@@ -120,64 +175,6 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
               </ActionForm>
             </TabsContent>
 
-            <TabsContent value="apify" className="pt-4">
-              {!apify && <ApifyMissing />}
-              <ActionForm action={queueApifyProfiles} className="grid gap-3 lg:grid-cols-[160px_1fr_auto]" resetOnSuccess>
-                <Field label="Platform">
-                  <NativeSelect name="platform" defaultValue="instagram">
-                    <option value="instagram">Instagram</option>
-                    <option value="tiktok">TikTok</option>
-                  </NativeSelect>
-                </Field>
-                <Field label="Handles (comma, space or newline separated)">
-                  <Textarea name="handles" rows={2} placeholder="mealprepmia, @fitwithjo" required />
-                </Field>
-                <div className="flex flex-col justify-end gap-2">
-                  <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="autoAnalyze" /> Auto-analyze
-                  </label>
-                  <SubmitButton disabled={!apify}>Queue collection</SubmitButton>
-                </div>
-              </ActionForm>
-              <QueueRunner />
-            </TabsContent>
-
-            <TabsContent value="hashtag" className="pt-4">
-              {!apify && <ApifyMissing />}
-              <ActionForm action={queueApifyHashtag} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
-                <Field label="Platform">
-                  <NativeSelect name="platform" defaultValue="instagram">
-                    <option value="instagram">Instagram</option>
-                    <option value="tiktok">TikTok</option>
-                  </NativeSelect>
-                </Field>
-                <div className="lg:col-span-2">
-                  <Field label="Hashtags">
-                    <Input name="hashtags" placeholder="sydneyfitness, aussiemealprep, nycfitness, austinfoodie" required />
-                  </Field>
-                </div>
-                <Field label="Hashtag actor id">
-                  <Input name="actor" defaultValue="apify/instagram-hashtag-scraper" required />
-                </Field>
-                <Field label="Posts to scan">
-                  <Input name="limit" type="number" defaultValue={100} min={10} max={1000} />
-                </Field>
-                <Field label="Max new creators">
-                  <Input name="maxNew" type="number" defaultValue={50} min={1} max={200} />
-                </Field>
-                <label className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" name="autoAnalyze" /> Auto-analyze
-                </label>
-                <div>
-                  <SubmitButton disabled={!apify}>Queue discovery</SubmitButton>
-                </div>
-              </ActionForm>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Scans recent posts for the hashtags, collects unique authors you don&apos;t already have, then queues profile collection for them. Generic tags (#fitness) pull creators from everywhere; city or country tags (#sydneyfitness, #melbournetattoo, #nycmealprep, #texasfitness) find far more US/AU creators. Only creators in your target countries get AI analysis. For TikTok use a
-                hashtag-capable actor such as <code>clockworks/tiktok-scraper</code>. Check each actor&apos;s terms and your platform obligations before running.
-              </p>
-              <QueueRunner />
-            </TabsContent>
           </Tabs>
         </CardContent>
       </Card>
@@ -186,8 +183,11 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
         <Input name="q" defaultValue={f.q} placeholder="Search handle, name, bio, niche…" className="w-64" />
         <NativeSelect name="platform" defaultValue={f.platform ?? ""}>
           <option value="">All platforms</option>
-          <option value="instagram">Instagram</option>
-          <option value="tiktok">TikTok</option>
+          {PLATFORMS.map((p) => (
+            <option key={p} value={p}>
+              {PLATFORM_LABELS[p]}
+            </option>
+          ))}
         </NativeSelect>
         <NativeSelect name="opportunity" defaultValue={f.opportunity ?? ""}>
           <option value="">All opportunity levels</option>
@@ -262,18 +262,18 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="w-8 p-2" />
-                  <th className="p-2">Creator</th>
+                  <th className="p-2">Lead</th>
                   <th className="p-2">Country</th>
-                  <th className="p-2 text-right">Followers</th>
-                  <th className="p-2 text-right">Median views</th>
+                  <th className="p-2 text-right" title="Followers (creators) or Google reviews (businesses)">Followers / reviews</th>
+                  <th className="p-2 text-right" title="Median video views (creators) or Google rating (businesses)">Views / rating</th>
                   <th className="p-2 text-right">Engagement</th>
                   <th className="p-2 text-right">Posts/30d</th>
                   <th className="p-2">Last post</th>
                   <th className="p-2" title="Software Opportunity Score: evidence of a business with problems software could solve">
                     Opportunity
                   </th>
-                  <th className="p-2" title="Creator Quality Score: reach, engagement, consistency, niche fit">
-                    Quality
+                  <th className="p-2" title="Creators: reach, engagement, consistency, niche fit. Businesses: established, well rated, reachable.">
+                    Quality / fit
                   </th>
                   <th className="p-2">Status</th>
                   <th className="p-2">Source</th>
@@ -287,21 +287,26 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                     </td>
                     <td className="p-2">
                       <Link href={`/creators/${c.id}`} className="font-medium hover:underline">
-                        @{c.handle}
+                        {c.platform === "google_maps" ? c.display_name ?? c.handle : `@${c.handle}`}
                       </Link>
                       <div className="max-w-64 truncate text-xs text-muted-foreground">
-                        {c.platform} · {c.display_name ?? ""} {c.business_email ? "· ✉︎" : ""}
+                        {c.platform === "google_maps"
+                          ? [c.niche, c.external_url ? null : "no website", c.business_email ? "✉︎" : null, c.phone ? "☎︎" : null].filter(Boolean).join(" · ")
+                          : `${PLATFORM_LABELS[c.platform]} · ${c.display_name ?? ""} ${c.business_email ? "· ✉︎" : ""}`}
                       </div>
                     </td>
-                    <td className="p-2 text-xs whitespace-nowrap" title={c.country_evidence ?? (c.language === "en" ? "No location signal; content is in English" : "No location signal")}>
+                    <td className="p-2 text-xs whitespace-nowrap" title={c.country ? `${LOCATION_CONFIDENCE_LABELS[c.location_confidence ?? "possible"]}: ${c.country_evidence ?? "no detail"}` : "No location signal"}>
                       {c.country ? (
-                        <span className={targets.length && !targets.includes(c.country) ? "text-muted-foreground" : "font-medium"}>{c.country}</span>
+                        <span className={targets.length && !targets.includes(c.country) ? "text-muted-foreground" : "font-medium"}>
+                          {c.country}
+                          {c.location_confidence !== "confirmed" && c.location_confidence !== "strong" && <span className="font-normal text-muted-foreground">?</span>}
+                        </span>
                       ) : (
                         <span className="text-muted-foreground">{c.language === "en" ? "? · EN" : c.language === "other" ? "? · non-EN" : "?"}</span>
                       )}
                     </td>
-                    <td className="p-2 text-right tabular-nums">{compact(c.followers)}</td>
-                    <td className="p-2 text-right tabular-nums">{compact(c.median_views)}</td>
+                    <td className="p-2 text-right tabular-nums">{c.platform === "google_maps" ? `${compact(c.review_count)} rev.` : compact(c.followers)}</td>
+                    <td className="p-2 text-right tabular-nums">{c.platform === "google_maps" ? (c.rating != null ? `${Number(c.rating).toFixed(1)}★` : "—") : compact(c.median_views)}</td>
                     <td className="p-2 text-right tabular-nums">{pct(c.engagement_rate)}</td>
                     <td className="p-2 text-right tabular-nums">{c.posts_last_30d ?? "—"}</td>
                     <td className="p-2 whitespace-nowrap">{date(c.last_posted_at)}</td>
@@ -334,7 +339,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
           </div>
         </ActionForm>
       ) : (
-        <Empty>No creators match. Import a CSV or add one manually to get started.</Empty>
+        <Empty>No leads match. Run a Google Maps or YouTube search above to get started.</Empty>
       )}
     </>
   );
@@ -353,10 +358,9 @@ function ApifyMissing() {
   return (
     <Card className="mb-3 border-amber-300 bg-amber-50 dark:bg-amber-950/30">
       <CardHeader>
-        <CardTitle className="text-sm">Automated collection is off</CardTitle>
+        <CardTitle className="text-sm">Apify isn&apos;t connected</CardTitle>
         <CardDescription>
-          Add profiles by hand or import a CSV. To use Apify&apos;s free monthly credit instead, set APIFY_TOKEN and SCRAPING_MODE=apify. Check that
-          the actor&apos;s collection method is permitted for your use first.
+          Set APIFY_TOKEN (Apify Console → Settings → API &amp; Integrations) in the environment and redeploy. If SCRAPING_MODE=manual is set, remove it.
         </CardDescription>
       </CardHeader>
     </Card>

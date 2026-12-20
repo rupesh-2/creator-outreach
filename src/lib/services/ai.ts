@@ -58,7 +58,7 @@ export async function analyzeCreator(db: SupabaseClient, ownerId: string, creato
       .update({ collaboration_opportunities: result.collaboration_opportunities.map((o) => `• ${o.opportunity}`).join("\n") })
       .eq("id", creatorId);
 
-  await advanceStatus(db, ownerId, creatorId, "analyzed");
+  await advanceStatus(db, ownerId, creatorId, "research_pending");
   await rescoreCreator(db, ownerId, creatorId, settings); // niche from analysis feeds niche relevance; may promote to qualified
   return { analysisId: saved.id as string, droppedCount: dropped.length };
 }
@@ -85,6 +85,7 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
   if (!analysis) throw new Error("Run the AI analysis first — outreach is grounded in it.");
   const evidence = analysis.evidence as Evidence[];
   const channels = availableChannels(creator);
+  if (!channels.length) throw new Error("No way to contact this lead yet: add a business email (or the profile that has messaging) first.");
 
   const { data: out } = await generateJson({
     db,
@@ -121,6 +122,6 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
   ];
   const { error } = await db.from("messages").insert(rows);
   if (error) throw error;
-  await advanceStatus(db, ownerId, creatorId, "pending_review");
+  await advanceStatus(db, ownerId, creatorId, "ready_for_review");
   return { batchId: batch, issues };
 }

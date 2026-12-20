@@ -3,15 +3,15 @@ import { allowedEndpoints } from "./llm/providers/compatible";
 import { isEmailAllowed, llmProviderAllowed, modes } from "./modes";
 
 describe("operating modes", () => {
-  it("defaults to $0: AI off, manual collection, manual email, paid blocked", () => {
-    expect(modes({})).toEqual({ paid: false, ai: "disabled", scraping: "manual", email: "manual", allowTrainingProviders: false });
+  it("defaults: AI off, Apify collection, manual email, paid blocked", () => {
+    expect(modes({})).toEqual({ paid: false, ai: "disabled", scraping: "apify", email: "manual", allowTrainingProviders: false });
   });
   it("downgrades AI_MODE=paid to free unless the paid master switch is on", () => {
     expect(modes({ AI_MODE: "paid" }).ai).toBe("free");
     expect(modes({ AI_MODE: "paid", PAID_INTEGRATIONS_ENABLED: "true" }).ai).toBe("paid");
   });
   it("ignores unknown values", () => {
-    expect(modes({ AI_MODE: "everything", SCRAPING_MODE: "bot", EMAIL_MODE: "smtp" })).toMatchObject({ ai: "disabled", scraping: "manual", email: "manual" });
+    expect(modes({ AI_MODE: "everything", SCRAPING_MODE: "bot", EMAIL_MODE: "smtp" })).toMatchObject({ ai: "disabled", scraping: "apify", email: "manual" });
   });
 });
 

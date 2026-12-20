@@ -6,10 +6,10 @@ import { SubmitButton } from "@/components/submit-button";
 import { Button } from "@/components/ui/button";
 import { date, daysFromNow } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
-import type { Creator } from "@/lib/types";
+import { ACTIVE_STATUSES, type Creator } from "@/lib/types";
 import { clearFollowUp, snoozeFollowUp } from "../actions";
 
-const ACTIVE = ["contacted", "replied", "interested", "meeting_scheduled", "partnership_discussion"];
+const ACTIVE = ACTIVE_STATUSES;
 
 export default async function FollowUpsPage() {
   const { supabase } = await requireUser();

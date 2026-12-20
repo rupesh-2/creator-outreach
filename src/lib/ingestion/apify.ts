@@ -23,8 +23,13 @@ function actorPath(actorId: string) {
   return actorId.replace("/", "~");
 }
 
-export async function startActorRun(token: string, actorId: string, input: unknown): Promise<{ runId: string; datasetId: string }> {
-  const res = await fetch(`${API}/acts/${actorPath(actorId)}/runs`, {
+/**
+ * Start a run. `maxChargeUsd` makes Apify stop a pay-per-result actor once it has charged that much,
+ * so a broad search can't drain the account's credit.
+ */
+export async function startActorRun(token: string, actorId: string, input: unknown, maxChargeUsd?: number): Promise<{ runId: string; datasetId: string }> {
+  const qs = maxChargeUsd && maxChargeUsd > 0 ? `?maxTotalChargeUsd=${maxChargeUsd}` : "";
+  const res = await fetch(`${API}/acts/${actorPath(actorId)}/runs${qs}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(input),
@@ -174,4 +179,168 @@ export function normalizeTiktokItems(items: Item[]): NormalizedCreator[] {
 
 export function normalizeApifyItems(platform: Platform, items: Item[]) {
   return platform === "instagram" ? normalizeInstagramProfiles(items) : normalizeTiktokItems(items);
+}
+
+// ───────────────────────── Google Maps (compass/crawler-google-places) ─────────────────────────
+
+/** One search ("dentists") in one location ("Austin, TX, USA"). `contacts` adds emails/socials from the business's site. */
+export function mapsInput(search: string, location: string, max: number, contacts: boolean) {
+  return {
+    searchStringsArray: [search.trim()],
+    locationQuery: location.trim(),
+    maxCrawledPlacesPerSearch: max,
+    language: "en",
+    skipClosedPlaces: true,
+    scrapeContacts: contacts,
+    maxReviews: 0,
+    maxImages: 0,
+    maxQuestions: 0,
+  };
+}
+
+const strings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : str((x as Item)?.value))).filter((x): x is string => !!x) : [];
+
+/** Keeps a listing's own website, not a link to Facebook/Instagram/a booking marketplace page posing as one. */
+const NOT_A_SITE = /(facebook\.com|instagram\.com|fb\.me|linktr\.ee|yelp\.com|google\.com|business\.site)/i;
+
+export function normalizeMapsItems(items: Item[]): NormalizedCreator[] {
+  const out = new Map<string, NormalizedCreator>();
+  for (const it of items) {
+    const title = str(pick(it, "title"));
+    // CID is numeric, so it survives the lowercase-handle rule; place ids are case-sensitive.
+    const cid = str(pick(it, "cid")) ?? str(pick(it, "placeId"))?.toLowerCase();
+    if (!title || !cid || out.has(cid)) continue;
+    const website = str(pick(it, "website"));
+    const ownSite = website && !NOT_A_SITE.test(website) ? website : null;
+    const emails = strings(pick(it, "emails"));
+    const category = str(pick(it, "categoryName")) ?? strings(pick(it, "categories"))[0] ?? null;
+    const country = str(pick(it, "countryCode"))?.toUpperCase() ?? null;
+    const address = str(pick(it, "address"));
+    const description = str(pick(it, "description"));
+    const socials = ["instagrams", "facebooks", "youtubes", "tiktoks", "linkedIns", "twitters"].flatMap((k) => strings(pick(it, k)));
+    const bookingLinks = (pick(it, "bookingLinks") as Item[] | undefined) ?? [];
+    out.set(cid, {
+      platform: "google_maps",
+      handle: cid,
+      profile_url: str(pick(it, "url")) ?? profileUrl("google_maps", cid),
+      display_name: title,
+      // The listing's own words, where the opportunity rules look for signals.
+      bio: [description, category, address].filter(Boolean).join(" · ") || null,
+      followers: null,
+      following: null,
+      total_posts: null,
+      business_email: emails[0]?.toLowerCase() ?? null,
+      external_url: ownSite,
+      niche: category,
+      posts: [],
+      business: {
+        phone: str(pick(it, "phone", "phoneUnformatted")),
+        address,
+        rating: num(pick(it, "totalScore")),
+        review_count: num(pick(it, "reviewsCount")),
+        permanently_closed: pick(it, "permanentlyClosed") === true,
+      },
+      region: country
+        ? { country, confidence: "strong", evidence: `Google Maps listing: ${address ?? country}`, language: null }
+        : undefined,
+      raw: {
+        placeId: pick(it, "placeId"),
+        categories: pick(it, "categories"),
+        listedWebsite: website,
+        socials,
+        bookingLinks: bookingLinks.map((b) => str(pick(b, "url"))).filter(Boolean),
+        reserveTableUrl: pick(it, "reserveTableUrl"),
+        claimThisBusiness: pick(it, "claimThisBusiness"),
+        emails,
+        price: pick(it, "price"),
+        searchString: pick(it, "searchString"),
+      },
+    });
+  }
+  return [...out.values()];
+}
+
+// ───────────────────────── YouTube (streamers/youtube-scraper + youtube-channel-scraper) ─────────────────────────
+
+/** Step 1: search videos to discover channels. */
+export function youtubeSearchInput(queries: string[], perQuery: number) {
+  return { searchQueries: queries.map((q) => q.trim()).filter(Boolean), maxResults: perQuery, maxResultsShorts: 0, maxResultStreams: 0 };
+}
+
+/** Unique channel URLs from search results, most-seen first. */
+export function channelsFromYoutubeSearch(items: Item[]): string[] {
+  const seen = new Map<string, number>();
+  for (const it of items) {
+    const id = str(pick(it, "channelId"));
+    const url = id ? `https://www.youtube.com/channel/${id}` : str(pick(it, "channelUrl"));
+    if (url) seen.set(url, (seen.get(url) ?? 0) + 1);
+  }
+  return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([u]) => u);
+}
+
+/** Step 2: channel details + recent videos for each channel. */
+export function youtubeChannelInput(channelUrls: string[], videosPerChannel = 10) {
+  return { startUrls: channelUrls.map((url) => ({ url })), maxResults: videosPerChannel, maxResultsShorts: 0, maxResultStreams: 0, sortVideosBy: "NEWEST" };
+}
+
+/** "23 hours ago" / "3 weeks ago" → ISO date (approximate; YouTube only shows relative dates on channel pages). */
+export function relativeDate(v: unknown, now = new Date()): string | null {
+  const iso = isoDate(v);
+  if (iso) return iso;
+  const m = String(v ?? "").match(/(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago/i);
+  if (!m) return null;
+  const ms: Record<string, number> = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5, week: 6048e5, month: 2592e6, year: 31536e6 };
+  return new Date(now.getTime() - Number(m[1]) * ms[m[2].toLowerCase()]).toISOString();
+}
+
+/** Channel scraper returns one item per video, each carrying the channel's details. */
+export function normalizeYoutubeItems(items: Item[], now = new Date()): NormalizedCreator[] {
+  const by = new Map<string, NormalizedCreator>();
+  for (const it of items) {
+    const about = (pick(it, "aboutChannelInfo") as Item | undefined) ?? {};
+    const channelId = str(pick(it, "channelId")) ?? str(pick(about, "channelId"));
+    const username = str(pick(it, "channelUsername")) ?? str(pick(about, "channelUsername"));
+    if (!channelId && !username) continue;
+    // Handles are lowercase; channel ids are case-sensitive, so prefer the @username and keep the id in the URL.
+    const handle = username ? cleanHandle(username) : `channel/${channelId!.toLowerCase()}`;
+    let c = by.get(handle);
+    if (!c) {
+      const description = str(pick(it, "channelDescription")) ?? str(pick(about, "channelDescription"));
+      const links = ((pick(it, "channelDescriptionLinks") ?? pick(about, "channelDescriptionLinks")) as Item[] | undefined) ?? [];
+      const urls = links.map((l) => str(pick(l, "url"))).filter((u): u is string => !!u);
+      const site = urls.find((u) => !/(youtube\.com|youtu\.be|instagram\.com|tiktok\.com|facebook\.com|twitter\.com|x\.com|discord\.)/i.test(u)) ?? null;
+      const location = str(pick(it, "channelLocation")) ?? str(pick(about, "channelLocation"));
+      c = {
+        platform: "youtube",
+        handle,
+        profile_url: username ? profileUrl("youtube", handle) : `https://www.youtube.com/channel/${channelId}`,
+        display_name: str(pick(it, "channelName")) ?? str(pick(about, "channelName")),
+        bio: description,
+        followers: num(pick(it, "numberOfSubscribers") ?? pick(about, "numberOfSubscribers")),
+        following: null,
+        total_posts: num(pick(it, "channelTotalVideos") ?? pick(about, "channelTotalVideos")),
+        business_email: extractEmail(description),
+        external_url: site,
+        niche: null,
+        posts: [],
+        raw: { channelId, location, links: urls, totalViews: pick(it, "channelTotalViews"), joined: pick(it, "channelJoinedDate") },
+      };
+      c.region = inferRegion({ bio: description, displayName: c.display_name, locations: location ? [location] : [] });
+      by.set(handle, c);
+    }
+    const url = str(pick(it, "url"));
+    if (url && str(pick(it, "type")) !== "shorts")
+      c.posts.push({
+        external_id: str(pick(it, "id")),
+        url,
+        caption: str(pick(it, "title")),
+        posted_at: relativeDate(pick(it, "date"), now),
+        views: num(pick(it, "viewCount")),
+        likes: num(pick(it, "likes")),
+        comments: num(pick(it, "commentsCount")),
+        is_video: true,
+      });
+  }
+  return [...by.values()];
 }

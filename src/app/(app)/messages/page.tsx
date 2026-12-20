@@ -42,7 +42,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
     const { data } = await supabase
       .from("creators")
       .select("*")
-      .in("status", ["pending_review", "qualified", "analyzed", "approved"])
+      .in("status", ["ready_for_review", "qualified", "research_pending", "opportunity_identified"])
       .order("status", { ascending: false })
       .order("score", { ascending: false })
       .limit(100);
@@ -88,7 +88,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const batch = messages.filter((m) => m.batch_id === batchId);
   const meta = (batch[0] as unknown as { meta?: Meta })?.meta ?? {};
   const evidence = new Map(((analysis?.evidence ?? []) as Evidence[]).map((e) => [e.id, e]));
-  const blocked = c.status === "do_not_contact" || c.status === "not_interested";
+  const blocked = c.status === "do_not_contact" || c.status === "lost";
   const order = ["instagram_dm", "tiktok_dm", "email"];
   const sorted = [...batch].sort((a, b) => (a.kind === b.kind ? order.indexOf(a.channel) - order.indexOf(b.channel) : a.kind === "initial" ? -1 : 1));
 

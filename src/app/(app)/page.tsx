@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { compact, date, pct } from "@/lib/format";
 import { funnel } from "@/lib/services/metrics";
 import { requireUser } from "@/lib/supabase/server";
-import type { Creator } from "@/lib/types";
+import { ACTIVE_STATUSES, type Creator } from "@/lib/types";
 
 export default async function OverviewPage() {
   const { supabase, user } = await requireUser();
@@ -16,12 +16,12 @@ export default async function OverviewPage() {
   const [f, { count: todayCount }, { data: review }, { data: due }, { data: jobs }] = await Promise.all([
     funnel(supabase, user.id),
     supabase.from("creators").select("id", { count: "exact", head: true }).gte("created_at", startOfDay.toISOString()),
-    supabase.from("creators").select("*").eq("status", "pending_review").order("score", { ascending: false }).limit(6),
+    supabase.from("creators").select("*").eq("status", "ready_for_review").order("score", { ascending: false }).limit(6),
     supabase
       .from("creators")
       .select("*")
       .lte("follow_up_at", today)
-      .in("status", ["contacted", "replied", "interested", "meeting_scheduled", "partnership_discussion"])
+      .in("status", ACTIVE_STATUSES)
       .order("follow_up_at")
       .limit(6),
     supabase.from("jobs").select("status").in("status", ["queued", "running", "failed"]),

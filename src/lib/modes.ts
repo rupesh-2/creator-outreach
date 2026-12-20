@@ -1,9 +1,9 @@
 /**
- * Operating modes. The defaults keep the app at $0: no AI, no scraping, manual email, paid services off.
+ * Operating modes. Defaults: no AI, Apify collection (paid from your Apify credit, capped per run), manual email.
  * Each switch is opt-in through environment variables, so a service can be turned on later without code changes.
  *
  *   AI_MODE=disabled | free | paid      (paid also needs PAID_INTEGRATIONS_ENABLED=true; otherwise it acts as free)
- *   SCRAPING_MODE=manual | apify        (Apify's free plan stops at its monthly credit instead of billing)
+ *   SCRAPING_MODE=apify | manual        (apify = Google Maps + YouTube via Apify; manual = CSV / by hand only)
  *   EMAIL_MODE=manual | resend          (manual = copy / mailto, send from your own inbox)
  *   PAID_INTEGRATIONS_ENABLED=false     (master switch for anything that can charge money)
  *   AI_ALLOW_TRAINING_PROVIDERS=false   (Gemini / Mistral free tiers may train on prompts, which include prospect data)
@@ -33,7 +33,7 @@ export function modes(env: Env = process.env): Modes {
   return {
     paid,
     ai: ai === "paid" && !paid ? "free" : ai,
-    scraping: pick(env.SCRAPING_MODE, ["manual", "apify"] as const, "manual"),
+    scraping: pick(env.SCRAPING_MODE, ["manual", "apify"] as const, "apify"),
     email: pick(env.EMAIL_MODE, ["manual", "resend"] as const, "manual"),
     allowTrainingProviders: flag(env.AI_ALLOW_TRAINING_PROVIDERS),
   };
@@ -54,7 +54,7 @@ export function llmProviderAllowed(id: string, m: Modes = modes()): boolean {
 
 export const AI_DISABLED_MESSAGE =
   "AI is turned off (AI_MODE=disabled). Scoring, evidence and manual drafting still work. Set AI_MODE=free to use free providers.";
-export const SCRAPING_DISABLED_MESSAGE = "Automated collection is off (SCRAPING_MODE=manual). Add profiles by hand or import a CSV.";
+export const SCRAPING_DISABLED_MESSAGE = "Apify collection is off (SCRAPING_MODE=manual). Remove that setting to turn it back on.";
 export const EMAIL_MANUAL_MESSAGE = "Email sending from the app is off (EMAIL_MODE=manual). Copy the email or open it in your mail app, send it, then mark it sent.";
 
 /** Invite-only access. Empty ALLOWED_EMAILS = no restriction (logged as a warning by callers that care). */

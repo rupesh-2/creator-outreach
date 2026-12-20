@@ -6,6 +6,8 @@
 
 export interface RegionGuess {
   country: string | null; // ISO-3166 alpha-2, e.g. "US", "AU"
+  /** strong = several independent signals agree; possible = one weaker signal; unknown = no country. Never "confirmed": that needs a person. */
+  confidence: "strong" | "possible" | "unknown";
   evidence: string | null; // human-readable reason, shown in the UI
   language: "en" | "other" | null;
 }
@@ -21,7 +23,8 @@ export interface RegionInput {
 }
 
 const US_STATES = [
-  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "georgia", "hawaii",
+  // "georgia" left out on purpose: it is also a country.
+  "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut", "delaware", "florida", "hawaii",
   "idaho", "illinois", "indiana", "iowa", "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan",
   "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire", "new jersey", "new mexico", "new york",
   "north carolina", "north dakota", "ohio", "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota",
@@ -33,7 +36,7 @@ const US_ABBR = "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA 
 const PLACES: [string, string[]][] = [
   // Disambiguate shared place names before the generic city lists.
   ["CA", ["canada", "british columbia", "alberta", "ontario", "quebec", "québec", "manitoba", "saskatchewan", "nova scotia", "new brunswick", "toronto", "vancouver", "calgary", "montreal", "montréal", "ottawa", "edmonton", "winnipeg"]],
-  ["US", ["united states", "usa", "u\\.s\\.a", "america", "nyc", "manhattan", "brooklyn", "queens", "los angeles", "san francisco", "san diego", "chicago", "houston", "dallas", "austin", "miami", "tampa", "orlando", "atlanta", "seattle", "boston", "denver", "phoenix", "las vegas", "philadelphia", "nashville", "detroit", "charlotte", "minneapolis", "salt lake city", "honolulu", "washington dc", "washington, d\\.c", ...US_STATES]],
+  ["US", ["united states", "usa", "u\\.s\\.a", "(?<!(?:south|latin|central|north)\\s)america", "nyc", "manhattan", "brooklyn", "queens", "los angeles", "san francisco", "san diego", "chicago", "houston", "dallas", "austin", "miami", "tampa", "orlando", "atlanta", "seattle", "boston", "denver", "phoenix", "las vegas", "philadelphia", "nashville", "detroit", "charlotte", "minneapolis", "salt lake city", "honolulu", "washington dc", "washington, d\\.c", ...US_STATES]],
   ["AU", ["australia", "aussie", "new south wales", "nsw", "queensland", "qld", "western australia", "south australia", "tasmania", "northern territory", "victoria, australia", "vic, australia", "sydney", "melbourne", "brisbane", "perth", "adelaide", "gold coast", "canberra", "hobart", "darwin", "byron bay", "sunshine coast"]],
   ["GB", ["united kingdom", "england", "scotland", "wales", "london", "manchester", "birmingham", "liverpool", "leeds", "glasgow", "edinburgh", "bristol"]],
   ["NZ", ["new zealand", "auckland", "wellington", "christchurch", "queenstown"]],
@@ -126,16 +129,18 @@ export function inferRegion(input: RegionInput): RegionGuess {
   const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]);
   const [top, second] = ranked;
   // Need a real signal and a clear winner; otherwise say "unknown" rather than guess.
-  if (!top || top[1] < 2 || (second && top[1] < second[1] * 1.5)) return { country: null, evidence: null, language };
-  return { country: top[0], evidence: (why.get(top[0]) ?? []).slice(0, 3).join("; "), language };
+  if (!top || top[1] < 2 || (second && top[1] < second[1] * 1.5)) return { country: null, confidence: "unknown", evidence: null, language };
+  // Strong: enough weight from more than one signal (e.g. bio place + tagged posts), or repeated platform location data.
+  const reasons = why.get(top[0]) ?? [];
+  const confidence = top[1] >= 5 && (reasons.length >= 2 || (platformCodes.get(top[0]) ?? 0) >= 3) ? "strong" : "possible";
+  return { country: top[0], confidence, evidence: reasons.slice(0, 3).join("; "), language };
 }
 
 /**
- * Whether a creator is in scope for automatic analysis/drafting. No targets = everyone.
- * Unknown country is allowed only when the content is in English (could still be US/AU).
+ * Whether a lead is in scope for automatic analysis/drafting. No targets = everyone.
+ * Unknown country is out of scope: language is not evidence of location.
  */
-export function inTargetRegion(c: { country?: string | null; language?: string | null }, targets: string[]): boolean {
+export function inTargetRegion(c: { country?: string | null }, targets: string[]): boolean {
   if (!targets.length) return true;
-  if (c.country) return targets.includes(c.country);
-  return c.language === "en";
+  return !!c.country && targets.includes(c.country);
 }

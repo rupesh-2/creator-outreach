@@ -4,7 +4,7 @@ import { Resend } from "resend";
 import { env } from "@/lib/env";
 import { EMAIL_MANUAL_MESSAGE, modes } from "@/lib/modes";
 import { unsubscribeUrl } from "@/lib/outreach/unsubscribe";
-import type { Creator, CreatorStatus, Message } from "@/lib/types";
+import { PRE_CONTACT_STATUSES, type Creator, type CreatorStatus, type Message } from "@/lib/types";
 import { advanceStatus, setStatus } from "./creators";
 import { getSettings } from "./settings";
 
@@ -17,7 +17,7 @@ export class OutreachBlocked extends Error {}
  * - an initial message was already sent (on any channel) → only follow-ups allowed
  */
 export async function assertCanContact(db: SupabaseClient, ownerId: string, creator: Creator, kind: Message["kind"]) {
-  if (creator.status === "do_not_contact" || creator.status === "not_interested")
+  if (creator.status === "do_not_contact" || creator.status === "lost")
     throw new OutreachBlocked(`@${creator.handle} is marked "${creator.status.replace(/_/g, " ")}".`);
 
   const or = [`and(platform.eq.${creator.platform},handle.eq."${creator.handle.toLowerCase()}")`];
@@ -65,7 +65,7 @@ export async function approveMessage(db: SupabaseClient, ownerId: string, messag
     .update({ body, subject: subject ?? m.subject, state: "approved", approved_at: new Date().toISOString() })
     .eq("id", messageId)
     .eq("owner_id", ownerId);
-  if (m.kind === "initial") await advanceStatus(db, ownerId, c.id, "approved");
+  if (m.kind === "initial") await advanceStatus(db, ownerId, c.id, "ready_for_review");
   return { channel: m.channel, creatorId: c.id, hasEmail: !!c.business_email };
 }
 
@@ -122,8 +122,7 @@ async function recordSent(db: SupabaseClient, ownerId: string, m: Message, c: Cr
       .in("state", ["draft", "approved"])
       .neq("id", m.id);
   if (c.status !== "contacted") {
-    const early: CreatorStatus[] = ["discovered", "analyzed", "qualified", "pending_review", "approved"];
-    if (early.includes(c.status)) await setStatus(db, ownerId, c.id, "contacted", c.status);
+    if (PRE_CONTACT_STATUSES.includes(c.status)) await setStatus(db, ownerId, c.id, "contacted", c.status);
   }
 }
 
@@ -229,9 +228,12 @@ export async function logReply(
     .single();
   await db.from("contact_events").insert({ owner_id: ownerId, creator_id: creatorId, type: "reply", message_id: msg?.id, sentiment: input.sentiment, body: input.body });
   const { data: c } = await db.from("creators").select("status").eq("id", creatorId).single();
-  const to: CreatorStatus = input.sentiment === "positive" ? "interested" : input.sentiment === "negative" ? "not_interested" : "replied";
-  const early: CreatorStatus[] = ["discovered", "analyzed", "qualified", "pending_review", "approved", "contacted", "replied"];
-  if (c && early.includes(c.status)) await setStatus(db, ownerId, creatorId, to, c.status);
+  const to: CreatorStatus = input.sentiment === "positive" ? "interested" : input.sentiment === "negative" ? "lost" : "replied";
+  const early: CreatorStatus[] = [...PRE_CONTACT_STATUSES, "contacted", "replied"];
+  if (c && early.includes(c.status)) {
+    await setStatus(db, ownerId, creatorId, to, c.status);
+    if (to === "lost") await db.from("creators").update({ lost_reason: "Declined in reply" }).eq("id", creatorId).is("lost_reason", null);
+  }
   // A reply clears the pending follow-up.
   await db.from("creators").update({ follow_up_at: null }).eq("id", creatorId);
 }

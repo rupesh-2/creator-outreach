@@ -12,6 +12,7 @@ import { integrations } from "@/lib/env";
 import { dateTime } from "@/lib/format";
 import { allowedEndpoints } from "@/lib/llm/providers/compatible";
 import { allowedEmails, llmProviderAllowed, modes } from "@/lib/modes";
+import { PLATFORM_LABELS, PLATFORMS } from "@/lib/types";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
 import { addDncEntry, processQueue, saveSettings } from "../actions";
@@ -67,7 +68,7 @@ export default async function SettingsPage() {
                 </F>
               </div>
               <div className="sm:col-span-2">
-                <F label="Target countries (2-letter codes, e.g. US, AU). Only these get automatic AI analysis and drafts; English-speaking creators with no detectable location are included too. Leave empty for everywhere.">
+                <F label="Target countries (2-letter codes, e.g. US, AU). Only leads with a detected country in this list get automatic AI analysis and drafts (language alone doesn't count as location). Leave empty for everywhere.">
                   <Input name="target_countries" defaultValue={(s.target_countries ?? []).join(", ")} placeholder="US, AU" />
                 </F>
               </div>
@@ -138,12 +139,20 @@ export default async function SettingsPage() {
                   </label>
                 </div>
               </fieldset>
-              <F label="Apify Instagram profile actor">
-                <Input name="apify_instagram_actor" defaultValue={s.apify_instagram_actor} />
+              <F label="Apify Google Maps actor">
+                <Input name="apify_maps_actor" defaultValue={s.apify_maps_actor} />
               </F>
-              <F label="Apify TikTok profile actor">
-                <Input name="apify_tiktok_actor" defaultValue={s.apify_tiktok_actor} />
+              <F label="Max results per Apify run">
+                <Input name="apify_max_results" type="number" min={1} max={500} defaultValue={s.apify_max_results} />
               </F>
+              <F label="Apify YouTube search actor">
+                <Input name="apify_youtube_search_actor" defaultValue={s.apify_youtube_search_actor} />
+              </F>
+              <F label="Apify YouTube channel actor">
+                <Input name="apify_youtube_channel_actor" defaultValue={s.apify_youtube_channel_actor} />
+              </F>
+              <input type="hidden" name="apify_instagram_actor" value={s.apify_instagram_actor} />
+              <input type="hidden" name="apify_tiktok_actor" value={s.apify_tiktok_actor} />
               <div className="sm:col-span-2">
                 <SubmitButton>Save settings</SubmitButton>
               </div>
@@ -155,7 +164,7 @@ export default async function SettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Operating mode</CardTitle>
-              <CardDescription>Set with environment variables. The defaults cost nothing.</CardDescription>
+              <CardDescription>Set with environment variables. Apify spends your Apify credit, capped per run by APIFY_MAX_USD_PER_RUN.</CardDescription>
             </CardHeader>
             <CardContent>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
@@ -165,7 +174,7 @@ export default async function SettingsPage() {
                 </dd>
                 <dt className="text-muted-foreground">Collection</dt>
                 <dd>
-                  {m.scraping === "manual" ? "Manual + CSV" : "Apify (free credit)"} <code className="text-[11px] text-muted-foreground">SCRAPING_MODE</code>
+                  {m.scraping === "manual" ? "Off: CSV / by hand only" : "Apify: Google Maps + YouTube"} <code className="text-[11px] text-muted-foreground">SCRAPING_MODE</code>
                 </dd>
                 <dt className="text-muted-foreground">Email</dt>
                 <dd>
@@ -202,7 +211,7 @@ export default async function SettingsPage() {
                     ["NVIDIA (free)", llm("nvidia", i.nvidia), "NVIDIA_API_KEY"],
                     ["OpenRouter (free)", llm("openrouter", i.openrouter), "OPENROUTER_API_KEY"],
                     ["Custom / local model", llm("custom", i.custom), "LLM_BASE_URL + LLM_API_KEY + LLM_MODEL"],
-                    ["Apify ($5 free credit)", i.apify ? "on" : i.apifyKey ? "off" : "missing", "APIFY_TOKEN"],
+                    ["Apify (Google Maps + YouTube)", i.apify ? "on" : i.apifyKey ? "off" : "missing", "APIFY_TOKEN"],
                     ["Resend (100 emails/day free)", i.resend ? "on" : i.resendKey ? "off" : "missing", "RESEND_API_KEY + EMAIL_FROM"],
                   ] as [string, Status, string][]
                 ).map(([name, st, v]) => (
@@ -231,9 +240,12 @@ export default async function SettingsPage() {
             <CardContent className="space-y-3">
               <ActionForm action={addDncEntry} className="space-y-2" resetOnSuccess>
                 <div className="flex gap-2">
-                  <NativeSelect name="platform" defaultValue="instagram">
-                    <option value="instagram">Instagram</option>
-                    <option value="tiktok">TikTok</option>
+                  <NativeSelect name="platform" defaultValue="linkedin">
+                    {PLATFORMS.map((p) => (
+                      <option key={p} value={p}>
+                        {PLATFORM_LABELS[p]}
+                      </option>
+                    ))}
                   </NativeSelect>
                   <Input name="handle" placeholder="@handle" />
                 </div>
