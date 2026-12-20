@@ -44,3 +44,21 @@ export function ConfidenceTag({ c }: { c: "measured" | "estimated" | "insufficie
   } as const;
   return <span className={cn("text-[11px] font-medium uppercase tracking-wide", map[c][1])}>{map[c][0]}</span>;
 }
+
+const OPPORTUNITY: Record<string, [string, string]> = {
+  high: ["High", "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"],
+  promising: ["Promising", "bg-sky-100 text-sky-800 dark:bg-sky-950 dark:text-sky-300"],
+  research: ["Needs research", "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"],
+  low: ["Low", "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"],
+};
+
+/** Software Opportunity Score (0–100) with its priority label. */
+export function OpportunityBadge({ priority, score }: { priority: string | null; score: number | null }) {
+  if (score == null || !priority) return <span className="text-xs text-muted-foreground">Not scored</span>;
+  const [label, tone] = OPPORTUNITY[priority] ?? OPPORTUNITY.low;
+  return (
+    <span className={cn("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap tabular-nums", tone)}>
+      {score} · {label}
+    </span>
+  );
+}

@@ -3,7 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/action-form";
 import { AnalysisView } from "@/components/analysis-view";
-import { ConfidenceTag, PriorityBadge, StatusBadge } from "@/components/badges";
+import { ConfidenceTag, OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
+import { OpportunityCard } from "@/components/opportunity-card";
 import { NativeSelect } from "@/components/native-select";
 import { Empty, Stat } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
@@ -25,11 +26,13 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
   const { data: c } = await supabase.from("creators").select("*").eq("id", id).maybeSingle<Creator>();
   if (!c) notFound();
 
-  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }] = await Promise.all([
+  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }, { data: webPages }, { data: adjustments }] = await Promise.all([
     supabase.from("creator_posts").select("*").eq("creator_id", id).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
     supabase.from("analyses").select("*").eq("creator_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("messages").select("*").eq("creator_id", id).neq("state", "discarded").order("created_at", { ascending: false }),
     supabase.from("contact_events").select("*").eq("creator_id", id).order("occurred_at", { ascending: false }).limit(100),
+    supabase.from("web_pages").select("url, final_url, status, title, error, fetched_at").eq("creator_id", id).order("fetched_at", { ascending: false }),
+    supabase.from("score_adjustments").select("delta, reason, created_at").eq("creator_id", id).order("created_at", { ascending: false }),
   ]);
   const dnc = c.status === "do_not_contact";
   const sb = c.score_breakdown;
@@ -49,6 +52,9 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
           </p>
           <div className="mt-2 flex items-center gap-2">
             <StatusBadge status={c.status} />
+            <span className="text-xs text-muted-foreground">Opportunity</span>
+            <OpportunityBadge priority={c.opportunity_priority} score={c.opportunity_score} />
+            <span className="text-xs text-muted-foreground">Quality</span>
             <PriorityBadge priority={c.priority} score={c.score} />
           </div>
         </div>
@@ -96,9 +102,17 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_380px]">
         <div className="space-y-6">
+          <OpportunityCard
+            creatorId={c.id}
+            score={c.opportunity_score ?? null}
+            priority={c.opportunity_priority ?? null}
+            breakdown={c.opportunity_breakdown ?? null}
+            pages={webPages ?? []}
+            adjustments={adjustments ?? []}
+          />
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Score breakdown {sb && <span className="text-muted-foreground">— {sb.total}/100</span>}</CardTitle>
+              <CardTitle className="text-base">Creator quality {sb && <span className="text-muted-foreground">— {sb.total}/100</span>}</CardTitle>
               <CardDescription>Deterministic scoring from collected data. Authenticity is heuristic indicators only, not verification.</CardDescription>
             </CardHeader>
             <CardContent>

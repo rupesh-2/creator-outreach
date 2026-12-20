@@ -3,6 +3,8 @@ import { CREATOR_STATUSES } from "@/lib/types";
 
 export const SORTS = {
   score: "score",
+  opportunity: "opportunity_score",
+  prospect: "prospect_score",
   followers: "followers",
   views: "median_views",
   engagement: "engagement_rate",
@@ -15,6 +17,8 @@ export interface CreatorFilters {
   platform?: string;
   priority?: string;
   status?: string;
+  /** high | promising | research | low | unscored */
+  opportunity?: string;
   /** "target" | "unknown" | ISO country code */
   country?: string;
   sort?: string;
@@ -33,6 +37,8 @@ export function creatorQuery(db: SupabaseClient, f: CreatorFilters, columns = "*
   if (f.priority === "unscored") q = q.is("priority", null);
   else if (f.priority && ["high", "medium", "low"].includes(f.priority)) q = q.eq("priority", f.priority);
   if (f.status && (CREATOR_STATUSES as readonly string[]).includes(f.status)) q = q.eq("status", f.status);
+  if (f.opportunity === "unscored") q = q.is("opportunity_score", null);
+  else if (f.opportunity && ["high", "promising", "research", "low"].includes(f.opportunity)) q = q.eq("opportunity_priority", f.opportunity);
   const codes = targetCountries.filter((c) => /^[A-Z]{2}$/.test(c));
   // Same rule as inTargetRegion(): a target country, or unknown country with English content.
   if (f.country === "target" && codes.length) q = q.or(`country.in.(${codes.join(",")}),and(country.is.null,language.eq.en)`);

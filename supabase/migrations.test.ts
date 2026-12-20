@@ -65,13 +65,25 @@ describe("schema", () => {
     expect(scoped.rows).toHaveLength(0);
   });
 
+  it("score adjustments require a reason and a non-zero delta; scores stay within 0–100", async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into creators (owner_id, platform, handle, profile_url, data_source) values ($1,'instagram','adjtest','x','csv') returning id`,
+      [owner],
+    );
+    const c = rows[0].id;
+    await expect(db.query(`insert into score_adjustments (owner_id, creator_id, delta, reason) values ($1,$2,5,'  ')`, [owner, c])).rejects.toThrow(/check/);
+    await expect(db.query(`insert into score_adjustments (owner_id, creator_id, delta, reason) values ($1,$2,0,'x')`, [owner, c])).rejects.toThrow(/check/);
+    await db.query(`insert into score_adjustments (owner_id, creator_id, delta, reason) values ($1,$2,10,'Confirmed on a call')`, [owner, c]);
+    await expect(db.query(`update creators set opportunity_score = 101 where id = $1`, [c])).rejects.toThrow(/check/);
+  });
+
   it("enables RLS with an owner policy on every table", async () => {
     const { rows } = await db.query<{ relname: string; relrowsecurity: boolean }>(
       `select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'`,
     );
-    expect(rows.length).toBe(10);
+    expect(rows.length).toBe(12);
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
     const { rows: pol } = await db.query(`select tablename from pg_policies where policyname = 'owner_all'`);
-    expect(pol).toHaveLength(10);
+    expect(pol).toHaveLength(12);
   });
 });

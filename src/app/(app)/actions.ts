@@ -11,6 +11,7 @@ import { analyzeCreator, generateOutreach } from "@/lib/services/ai";
 import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creators";
 import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
 import { integrations } from "@/lib/env";
+import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
@@ -164,9 +165,39 @@ export const analyze = action(async ({ supabase, user }, fd) => {
   return `Analysis complete${r.droppedCount ? ` — ${r.droppedCount} ungrounded claim(s) removed` : ""}.`;
 });
 
+// ───────────────────────── software opportunity ─────────────────────────
+
+/** Fetch the creator's website/link-in-bio now and rescore. Plain page fetches: no AI quota. */
+export const researchWebsite = action(async ({ supabase, user }, fd) => {
+  const creatorId = s(fd, "creatorId");
+  const r = await fetchCreatorWeb(supabase, user.id, creatorId, { force: fd.get("force") === "on" });
+  const b = await rescoreOpportunity(supabase, user.id, creatorId);
+  if (r.note) return `${r.note} Opportunity score: ${b.total}.`;
+  return `Researched ${r.fetched} page(s) (${r.ok} readable${r.skipped ? `, ${r.skipped} recent ones reused` : ""}). Opportunity score: ${b.total}.`;
+});
+
+async function queueResearch(supabase: Ctx["supabase"], userId: string, ids: string[]) {
+  for (const id of ids) await enqueue(supabase, userId, "fetch_web", { creatorId: id });
+  after(() => runJobs(createAdminClient(), { ownerId: userId, budgetMs: 120_000 }).then(() => undefined, (e) => console.error("research", e)));
+  return `Researching ${ids.length} creator website(s) in the background — scores update as each finishes.`;
+}
+
+export const adjustOpportunity = action(async ({ supabase, user }, fd) => {
+  const creatorId = s(fd, "creatorId");
+  const delta = Math.round(Number(s(fd, "delta")));
+  const reason = s(fd, "reason");
+  if (!Number.isFinite(delta) || delta === 0 || Math.abs(delta) > 100) throw new Error("Enter a non-zero adjustment between -100 and 100.");
+  if (!reason) throw new Error("Add a reason — adjustments are kept as an audit trail.");
+  const { error } = await supabase.from("score_adjustments").insert({ owner_id: user.id, creator_id: creatorId, delta, reason });
+  if (error) throw error;
+  const b = await rescoreOpportunity(supabase, user.id, creatorId);
+  return `Adjusted by ${delta > 0 ? "+" : ""}${delta}. Opportunity score is now ${b.total}.`;
+});
+
 export const bulkAnalyze = action(async ({ supabase, user }, fd) => {
   const ids = fd.getAll("ids").map(String).filter(Boolean);
   if (!ids.length) throw new Error("Select at least one creator.");
+  if (s(fd, "do") === "research") return queueResearch(supabase, user.id, ids);
   for (const id of ids) await enqueue(supabase, user.id, "analyze", { creatorId: id });
   return `Queued ${ids.length} analysis job(s).`;
 });

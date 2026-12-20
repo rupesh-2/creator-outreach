@@ -82,6 +82,10 @@ export interface Creator {
   score: number | null;
   priority: Priority | null;
   score_breakdown: ScoreBreakdown | null;
+  opportunity_score: number | null;
+  opportunity_priority: "high" | "promising" | "research" | "low" | null;
+  opportunity_breakdown: import("@/lib/scoring/opportunity").OpportunityBreakdown | null;
+  prospect_score: number | null;
   scored_at: string | null;
   status: CreatorStatus;
   last_contacted_at: string | null;

@@ -6,10 +6,11 @@ import { inTargetRegion } from "@/lib/ingestion/region";
 import { analyzeCreator, generateOutreach, type OutreachOptions } from "@/lib/services/ai";
 import { upsertCreators } from "@/lib/services/creators";
 import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
+import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import type { Platform } from "@/lib/types";
 
-export type JobType = "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email";
+export type JobType = "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web";
 
 export interface Job {
   id: string;
@@ -80,6 +81,14 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
           else skippedRegion++;
         }
       }
+      // Website / link-in-bio research feeds the Software Opportunity Score. No AI quota used.
+      const { data: withSite } = await db
+        .from("creators")
+        .select("id, country, language, external_url, bio")
+        .in("id", summary.ids);
+      for (const r of withSite ?? [])
+        if ((r.external_url || /\.[a-z]{2,}\//i.test(r.bio ?? "")) && inTargetRegion(r, settings.target_countries ?? []))
+          await enqueue(db, owner, "fetch_web", { creatorId: r.id, parentId: job.id });
       return { ...summary, skippedRegion };
     }
     case "apify_hashtag": {
@@ -101,6 +110,12 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
     }
     case "outreach":
       return generateOutreach(db, owner, String(p.creatorId), p.options as unknown as OutreachOptions);
+    case "fetch_web": {
+      const creatorId = String(p.creatorId);
+      const web = await fetchCreatorWeb(db, owner, creatorId, { force: !!p.force });
+      const opp = await rescoreOpportunity(db, owner, creatorId);
+      return { ...web, opportunity: opp.total, priority: opp.priority };
+    }
     case "send_email": {
       const messageId = String(p.messageId);
       const { data: m } = await db.from("messages").select("state").eq("id", messageId).eq("owner_id", owner).maybeSingle();

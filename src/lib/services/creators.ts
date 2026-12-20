@@ -4,6 +4,7 @@ import { inferRegion } from "@/lib/ingestion/region";
 import { aggregate, type AggregateMetrics } from "@/lib/scoring/metrics";
 import { scoreCreator } from "@/lib/scoring/score";
 import type { Creator, CreatorPost, CreatorStatus, DataSource, Settings } from "@/lib/types";
+import { rescoreOpportunity } from "./opportunity";
 import { getSettings } from "./settings";
 
 export interface ImportSummary {
@@ -164,6 +165,8 @@ export async function rescoreCreator(
     scored_at: new Date().toISOString(),
   };
   await db.from("creators").update(update).eq("id", creatorId).eq("owner_id", ownerId);
+  // Keep the independent Software Opportunity Score (and the combined prospect score) in step.
+  await rescoreOpportunity(db, ownerId, creatorId);
 
   // Analyzed creators that score medium/high become qualified.
   if (c.status === "analyzed" && breakdown.priority !== "low") await setStatus(db, ownerId, creatorId, "qualified", c.status);

@@ -1,7 +1,7 @@
 import { Download, FileDown } from "lucide-react";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
-import { PriorityBadge, StatusBadge } from "@/components/badges";
+import { OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
 import { NativeSelect } from "@/components/native-select";
 import { Empty, PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
@@ -189,6 +189,14 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
           <option value="instagram">Instagram</option>
           <option value="tiktok">TikTok</option>
         </NativeSelect>
+        <NativeSelect name="opportunity" defaultValue={f.opportunity ?? ""}>
+          <option value="">All opportunity levels</option>
+          <option value="high">High opportunity (80+)</option>
+          <option value="promising">Promising (65–79)</option>
+          <option value="research">Needs research (50–64)</option>
+          <option value="low">Low (&lt;50)</option>
+          <option value="unscored">Not scored</option>
+        </NativeSelect>
         <NativeSelect name="priority" defaultValue={f.priority ?? ""}>
           <option value="">All priorities</option>
           <option value="high">High (70+)</option>
@@ -215,7 +223,9 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
           ))}
         </NativeSelect>
         <NativeSelect name="sort" defaultValue={f.sort ?? "score"}>
-          <option value="score">Sort: score</option>
+          <option value="prospect">Sort: prospect (both scores)</option>
+          <option value="opportunity">Sort: software opportunity</option>
+          <option value="score">Sort: creator quality</option>
           <option value="followers">Sort: followers</option>
           <option value="views">Sort: median views</option>
           <option value="engagement">Sort: engagement</option>
@@ -243,6 +253,9 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
             <SubmitButton size="sm" variant="outline">
               Queue AI analysis for selected
             </SubmitButton>
+            <SubmitButton size="sm" variant="outline" name="do" value="research" title="Read their website / link-in-bio to find business evidence. No AI quota used.">
+              Research websites for selected
+            </SubmitButton>
           </div>
           <div className="overflow-x-auto rounded-xl border">
             <table className="w-full text-sm">
@@ -256,7 +269,12 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                   <th className="p-2 text-right">Engagement</th>
                   <th className="p-2 text-right">Posts/30d</th>
                   <th className="p-2">Last post</th>
-                  <th className="p-2">Score</th>
+                  <th className="p-2" title="Software Opportunity Score: evidence of a business with problems software could solve">
+                    Opportunity
+                  </th>
+                  <th className="p-2" title="Creator Quality Score: reach, engagement, consistency, niche fit">
+                    Quality
+                  </th>
                   <th className="p-2">Status</th>
                   <th className="p-2">Source</th>
                 </tr>
@@ -287,6 +305,9 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                     <td className="p-2 text-right tabular-nums">{pct(c.engagement_rate)}</td>
                     <td className="p-2 text-right tabular-nums">{c.posts_last_30d ?? "—"}</td>
                     <td className="p-2 whitespace-nowrap">{date(c.last_posted_at)}</td>
+                    <td className="p-2">
+                      <OpportunityBadge priority={c.opportunity_priority} score={c.opportunity_score} />
+                    </td>
                     <td className="p-2">
                       <PriorityBadge priority={c.priority} score={c.score} />
                     </td>
