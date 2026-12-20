@@ -168,9 +168,7 @@ function RunCard({ run }: { run: Run }) {
   const hasFailures =
     run.steps.some((s) => s.state === "failed" || s.error) ||
     run.creators.some((c) => c.analysis === "failed" || c.draft === "failed");
-  const hasPending = run.steps.some((s) =>
-    ["pending", "waiting"].includes(s.state),
-  );
+  const hasPending = run.steps.some((s) => ["pending", "waiting", "running"].includes(s.state));
   const ids = run.jobIds.join(",");
   const analysed = run.creators.filter((c) => c.analysis === "done").length;
 

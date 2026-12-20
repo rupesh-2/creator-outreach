@@ -118,7 +118,7 @@ export const queueApifyHashtag = action(async ({ supabase, user }, fd) => {
 
 export const processQueue = action(async ({ user }) => {
   // Service role, but scoped to the current user's jobs.
-  const r = await runJobs(createAdminClient(), { ownerId: user.id, budgetMs: 200_000 });
+  const r = await runJobs(createAdminClient(), { ownerId: user.id, budgetMs: 150_000 }); // leaves headroom under maxDuration 300s
   return `Processed ${r.processed} job(s)${r.waiting ? `, ${r.waiting} waiting (Apify run or free LLM quota)` : ""}${r.failed ? `, ${r.failed} failed (will retry)` : ""}.`;
 });
 
@@ -143,7 +143,8 @@ export const cancelPendingJobs = action(async ({ supabase }, fd) => {
     .from("jobs")
     .update({ status: "failed", last_error: "Cancelled by you" })
     .in("id", jobIdsFrom(fd))
-    .eq("status", "queued")
+    // "running" too: covers jobs left stuck by a killed run. The runner won't overwrite a cancelled job.
+    .in("status", ["queued", "running"])
     .select("id");
   if (error) throw error;
   return `Cancelled ${data?.length ?? 0} pending job(s).`;

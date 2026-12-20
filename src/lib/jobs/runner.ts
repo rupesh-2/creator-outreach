@@ -169,12 +169,47 @@ export async function maybeQueueDraft(db: SupabaseClient, owner: string, creator
   return "queued";
 }
 
+const STALE_RUNNING_MS = 15 * 60_000;
+
+/**
+ * A run that is killed mid-job (e.g. Vercel's 300s function limit) leaves jobs marked "running" forever.
+ * Put any running longer than 15 minutes back in the queue, or fail them if they're out of attempts.
+ * The updates are guarded on the old updated_at, so a job a live runner touches meanwhile is left alone.
+ */
+export async function reclaimStaleJobs(db: SupabaseClient, ownerId?: string, staleMs = STALE_RUNNING_MS) {
+  let q = db
+    .from("jobs")
+    .select("id, attempts, max_attempts, updated_at")
+    .eq("status", "running")
+    .lt("updated_at", new Date(Date.now() - staleMs).toISOString());
+  if (ownerId) q = q.eq("owner_id", ownerId);
+  const { data } = await q;
+  let reclaimed = 0;
+  for (const j of data ?? []) {
+    const outOfAttempts = j.attempts >= j.max_attempts;
+    const { count } = await db
+      .from("jobs")
+      .update(
+        outOfAttempts
+          ? { status: "failed", last_error: "Stopped: the run processing it was interrupted (out of attempts)" }
+          : { status: "queued", last_error: "Run was interrupted; retrying", run_after: new Date().toISOString() },
+        { count: "exact" },
+      )
+      .eq("id", j.id)
+      .eq("status", "running")
+      .eq("updated_at", j.updated_at);
+    reclaimed += count ?? 0;
+  }
+  return reclaimed;
+}
+
 /** Claims and runs jobs until the time budget is spent. Safe to run concurrently (SKIP LOCKED). */
 export async function runJobs(
   db: SupabaseClient,
   opts: { ownerId?: string; budgetMs?: number; batch?: number; /** keep going while queued jobs come due inside the budget (daily cron) */ waitForDue?: boolean } = {},
 ) {
   const deadline = Date.now() + (opts.budgetMs ?? 240_000);
+  await reclaimStaleJobs(db, opts.ownerId);
   let processed = 0;
   let failed = 0;
   let waiting = 0;
@@ -201,10 +236,12 @@ export async function runJobs(
             await db
               .from("jobs")
               .update({ status: "queued", payload: out.payload, attempts: job.attempts - 1, run_after: new Date(Date.now() + out.delaySec * 1000).toISOString() })
-              .eq("id", job.id);
+              .eq("id", job.id)
+              .eq("status", "running");
             waiting++;
           } else {
-            await db.from("jobs").update({ status: "done", result: out ?? null, last_error: null }).eq("id", job.id);
+            // Guarded on "running": if the user cancelled it meanwhile, keep it cancelled.
+            await db.from("jobs").update({ status: "done", result: out ?? null, last_error: null }).eq("id", job.id).eq("status", "running");
             processed++;
           }
         } catch (e) {
@@ -215,7 +252,8 @@ export async function runJobs(
             await db
               .from("jobs")
               .update({ status: "queued", attempts: job.attempts - 1, last_error: msg, run_after: new Date(Date.now() + Math.max(limited.retryAfterMs ?? 0, 60_000)).toISOString() })
-              .eq("id", job.id);
+              .eq("id", job.id)
+              .eq("status", "running");
             waiting++;
             return;
           }
@@ -229,7 +267,8 @@ export async function runJobs(
               last_error: msg,
               run_after: new Date(Date.now() + 30_000 * 2 ** job.attempts).toISOString(),
             })
-            .eq("id", job.id);
+            .eq("id", job.id)
+            .eq("status", "running");
           failed++;
         }
       }),
