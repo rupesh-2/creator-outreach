@@ -30,6 +30,7 @@ export function getProvider(name: string): LlmProvider {
       if (!eps.length) throw new LlmError(`${FREE_KEY_VARS.join(" / ")} is not set`, false);
       return new CompatibleProvider(eps, "free");
     }
+    case "deepseek":
     case "cerebras":
     case "groq":
     case "gemini":

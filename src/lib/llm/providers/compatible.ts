@@ -15,7 +15,7 @@ import { truncate } from "../../text";
  * - OpenRouter ":free" models: 50 req/day (1,000/day after a one-time $10 top-up), shared across models.
  */
 export interface Endpoint {
-  id: "cerebras" | "groq" | "gemini" | "mistral" | "nvidia" | "openrouter" | "custom";
+  id: "deepseek" | "cerebras" | "groq" | "gemini" | "mistral" | "nvidia" | "openrouter" | "custom";
   label: string;
   baseURL: string;
   apiKey: string;
@@ -23,6 +23,8 @@ export interface Endpoint {
 }
 
 const PRESETS = [
+  // Paid (no free tier) but cheap; first in the chain so it's the main provider when it has credit.
+  { id: "deepseek", label: "DeepSeek", baseURL: "https://api.deepseek.com", key: "DEEPSEEK_API_KEY", modelVar: "DEEPSEEK_MODEL", model: "deepseek-flash" },
   { id: "cerebras", label: "Cerebras", baseURL: "https://api.cerebras.ai/v1", key: "CEREBRAS_API_KEY", modelVar: "CEREBRAS_MODEL", model: "gpt-oss-120b" },
   { id: "groq", label: "Groq", baseURL: "https://api.groq.com/openai/v1", key: "GROQ_API_KEY", modelVar: "GROQ_MODEL", model: "openai/gpt-oss-120b" },
   {
@@ -72,6 +74,8 @@ const noStrictSchema = new Set<string>();
 const keyOf = (e: Endpoint) => `${e.id}:${e.model}`;
 
 const DEFAULT_COOLDOWN_MS = 60_000;
+/** Billing/auth refusals (no credit, bad key) won't fix themselves within minutes: skip that provider for an hour. */
+const ACCOUNT_COOLDOWN_MS = 60 * 60_000;
 /** Free tiers count max output tokens against per-minute budgets (Groq: 8K TPM), so keep requests modest. */
 const MAX_OUTPUT_TOKENS = 4_000;
 
@@ -111,6 +115,7 @@ export class CompatibleProvider implements LlmProvider {
           retryable = true;
           cooldownUntil.set(keyOf(ep), Date.now() + (retryAfterMs ?? DEFAULT_COOLDOWN_MS));
         }
+        if (status === 401 || status === 402 || status === 403) cooldownUntil.set(keyOf(ep), Date.now() + ACCOUNT_COOLDOWN_MS);
         if (status !== 429 && status !== 413) allRateLimited = false;
         if (e instanceof LlmError && e.retryable) retryable = true;
       }

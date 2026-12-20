@@ -77,7 +77,8 @@ export default async function SettingsPage() {
               </F>
               <F label="LLM provider">
                 <NativeSelect name="llm_provider" defaultValue={s.llm_provider}>
-                  <option value="free">Free providers — auto-fallback {freeCount ? `(${freeCount} configured)` : "(no keys yet)"}</option>
+                  <option value="free">Auto — every configured provider, in order {freeCount ? `(${freeCount} configured)` : "(no keys yet)"}</option>
+                  <option value="deepseek">DeepSeek (paid) {i.deepseek ? "" : "(key missing)"}</option>
                   <option value="cerebras">Cerebras (free) {i.cerebras ? "" : "(key missing)"}</option>
                   <option value="groq">Groq (free) {i.groq ? "" : "(key missing)"}</option>
                   <option value="gemini">Gemini (free) {i.gemini ? "" : "(key missing)"}</option>
@@ -90,9 +91,9 @@ export default async function SettingsPage() {
                 </NativeSelect>
               </F>
               <p className="text-xs text-muted-foreground sm:col-span-2">
-                The two model fields below apply to Anthropic and OpenAI only. Free providers use their own model each:{" "}
+                The two model fields below apply to Anthropic and OpenAI only. Auto/OpenAI-compatible providers use their own model each:{" "}
                 {freeModels.length ? freeModels.map((e) => `${e.label} → ${e.model}`).join(", ") : "add a key (see Integrations) to enable them"}. Override with{" "}
-                <code>CEREBRAS_MODEL</code>, <code>GROQ_MODEL</code>, <code>GEMINI_MODEL</code>, <code>MISTRAL_MODEL</code>, <code>NVIDIA_MODEL</code> or <code>OPENROUTER_MODEL</code>.
+                <code>DEEPSEEK_MODEL</code>, <code>CEREBRAS_MODEL</code>, <code>GROQ_MODEL</code>, <code>GEMINI_MODEL</code>, <code>MISTRAL_MODEL</code>, <code>NVIDIA_MODEL</code> or <code>OPENROUTER_MODEL</code>.
               </p>
               <F label="Analysis model">
                 <Input name="analysis_model" defaultValue={s.analysis_model} list="models" />
@@ -157,6 +158,7 @@ export default async function SettingsPage() {
                   [
                     ["Anthropic", i.anthropic, "ANTHROPIC_API_KEY"],
                     ["OpenAI", i.openai, "OPENAI_API_KEY"],
+                    ["DeepSeek (paid)", i.deepseek, "DEEPSEEK_API_KEY"],
                     ["Cerebras (free)", i.cerebras, "CEREBRAS_API_KEY"],
                     ["Groq (free)", i.groq, "GROQ_API_KEY"],
                     ["Gemini (free)", i.gemini, "GEMINI_API_KEY"],

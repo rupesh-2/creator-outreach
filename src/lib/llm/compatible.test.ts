@@ -70,6 +70,14 @@ describe("CompatibleProvider", () => {
     expect(e.message).toMatch(/cerebras: 429.*groq: 429/);
   });
 
+  it("skips a provider with no credit (402) for an hour instead of retrying it every call", async () => {
+    const f = fakeFetch((c) => (c.url.includes("deepseek") ? err(402, "Insufficient Balance") : ok('{"ok":true}')));
+    const p = new CompatibleProvider([ep("deepseek"), ep("gemini")], "free", f.fn);
+    expect((await p.complete(req)).model).toBe("gemini/m");
+    await p.complete(req);
+    expect(f.calls.filter((c) => c.url.includes("deepseek"))).toHaveLength(1);
+  });
+
   it("does not retry when keys are rejected", async () => {
     const f = fakeFetch(() => err(401, "invalid api key"));
     const e = await new CompatibleProvider([ep("groq")], "free", f.fn).complete(req).catch((x) => x);
