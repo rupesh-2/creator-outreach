@@ -21,7 +21,7 @@ The app runs at $0 out of the box. Everything that can cost money or touch third
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AI_MODE` | `disabled` | `free` uses only free providers (Groq, Cerebras, NVIDIA, OpenRouter `:free`, custom/local). `paid` also allows Anthropic, OpenAI, DeepSeek, but only with `PAID_INTEGRATIONS_ENABLED=true`. Free mode makes one attempt per request (falling back across providers) and never retries a failed job. |
+| `AI_MODE` | `free` | `free` uses only free providers (Groq, Cerebras, NVIDIA, OpenRouter `:free`, custom/local). `paid` also allows Anthropic, OpenAI, DeepSeek, but only with `PAID_INTEGRATIONS_ENABLED=true`. Free mode makes one attempt per request (falling back across providers) and never retries a failed job. |
 | `SCRAPING_MODE` | `apify` | Lead search through Apify: Google Maps businesses and YouTube channels. Needs `APIFY_TOKEN`. Each run is capped by `APIFY_MAX_USD_PER_RUN` (default $1) and by Settings → Max results per Apify run. `manual` turns it off. |
 | `EMAIL_MODE` | `manual` | Approved emails are opened in your mail app or copied, then marked sent. `resend` sends through Resend (free: 100/day, 3,000/month). |
 | `PAID_INTEGRATIONS_ENABLED` | `false` | Master switch for anything billed per use. |

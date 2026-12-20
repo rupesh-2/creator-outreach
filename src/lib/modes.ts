@@ -1,5 +1,5 @@
 /**
- * Operating modes. Defaults: no AI, Apify collection (paid from your Apify credit, capped per run), manual email.
+ * Operating modes. Defaults: free AI providers only, Apify collection (paid from your Apify credit, capped per run), manual email.
  * Each switch is opt-in through environment variables, so a service can be turned on later without code changes.
  *
  *   AI_MODE=disabled | free | paid      (paid also needs PAID_INTEGRATIONS_ENABLED=true; otherwise it acts as free)
@@ -29,7 +29,7 @@ const pick = <T extends string>(v: string | undefined, allowed: readonly T[], fa
 
 export function modes(env: Env = process.env): Modes {
   const paid = flag(env.PAID_INTEGRATIONS_ENABLED);
-  const ai = pick(env.AI_MODE, ["disabled", "free", "paid"] as const, "disabled");
+  const ai = pick(env.AI_MODE, ["disabled", "free", "paid"] as const, "free");
   return {
     paid,
     ai: ai === "paid" && !paid ? "free" : ai,
