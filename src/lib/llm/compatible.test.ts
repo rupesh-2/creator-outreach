@@ -78,6 +78,19 @@ describe("CompatibleProvider", () => {
     expect(f.calls.filter((c) => c.url.includes("deepseek"))).toHaveLength(1);
   });
 
+  it("treats a 429 'no credits' (OpenAI insufficient_quota) as out of credit, not a rate limit", async () => {
+    const f = fakeFetch((c) => (c.url.includes("openai") ? err(429, "You have no credits remaining. (insufficient_quota)") : ok('{"ok":true}')));
+    const p = new CompatibleProvider([ep("openai"), ep("gemini")], "free", f.fn);
+    expect((await p.complete(req)).model).toBe("gemini/m");
+    await p.complete(req);
+    expect(f.calls.filter((c) => c.url.includes("openai"))).toHaveLength(1);
+    // Only provider, out of credit and now cooling down: a clear non-retryable failure, not "quota reached — wait".
+    const e = await new CompatibleProvider([ep("openai")], "free", f.fn).complete(req).catch((x) => x);
+    expect(e.rateLimited).toBeUndefined();
+    expect(e.retryable).toBe(false);
+    expect(e.message).toMatch(/No LLM provider is usable — openai: .*no credits/i);
+  });
+
   it("does not retry when keys are rejected", async () => {
     const f = fakeFetch(() => err(401, "invalid api key"));
     const e = await new CompatibleProvider([ep("groq")], "free", f.fn).complete(req).catch((x) => x);

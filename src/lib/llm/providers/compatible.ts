@@ -15,7 +15,7 @@ import { truncate } from "../../text";
  * - OpenRouter ":free" models: 50 req/day (1,000/day after a one-time $10 top-up), shared across models.
  */
 export interface Endpoint {
-  id: "deepseek" | "cerebras" | "groq" | "gemini" | "mistral" | "nvidia" | "openrouter" | "custom";
+  id: "deepseek" | "cerebras" | "groq" | "gemini" | "mistral" | "nvidia" | "openrouter" | "openai" | "custom";
   label: string;
   baseURL: string;
   apiKey: string;
@@ -46,6 +46,8 @@ const PRESETS = [
     modelVar: "OPENROUTER_MODEL",
     model: "openai/gpt-oss-120b:free",
   },
+  // Paid, last resort: only used when every provider above is unavailable.
+  { id: "openai", label: "OpenAI", baseURL: "https://api.openai.com/v1", key: "OPENAI_API_KEY", modelVar: "OPENAI_FALLBACK_MODEL", model: "gpt-5.4-mini,gpt-4.1-mini" },
 ] as const;
 
 export const FREE_KEY_VARS = [...PRESETS.map((p) => p.key), "LLM_API_KEY"];
@@ -70,6 +72,8 @@ export function configuredEndpoints(env: Record<string, string | undefined> = pr
 
 // Process-local memory so a rate-limited or JSON-schema-incapable endpoint is skipped quickly on later calls.
 const cooldownUntil = new Map<string, number>();
+/** Why each endpoint is cooling down: a rate limit (wait it out) or the account (no credit / bad key: fix it). */
+const cooldownReason = new Map<string, { kind: "rate" | "account"; message: string }>();
 const noStrictSchema = new Set<string>();
 const keyOf = (e: Endpoint) => `${e.id}:${e.model}`;
 
@@ -95,7 +99,11 @@ export class CompatibleProvider implements LlmProvider {
     const now = Date.now();
     const ready = this.endpoints.filter((e) => (cooldownUntil.get(keyOf(e)) ?? 0) <= now);
     if (!ready.length) {
-      // Everything is rate limited: don't spend a request just to get another 429.
+      // Every provider is cooling down: don't spend a request just to get another refusal.
+      const reasons = this.endpoints.map((ep) => ({ ep, r: cooldownReason.get(keyOf(ep)) }));
+      // All of them are account problems (no credit, bad key): waiting won't help, so fail clearly.
+      if (reasons.every((x) => x.r?.kind === "account"))
+        throw new LlmError(truncate(`No LLM provider is usable — ${reasons.map((x) => `${x.ep.label}: ${x.r!.message}`).join(" | ")}`, 900), false);
       const wait = Math.min(...this.endpoints.map((ep) => (cooldownUntil.get(keyOf(ep)) ?? 0) - now));
       throw new LlmRateLimited(`Free LLM quota reached — all providers cooling down (${this.endpoints.map((e) => e.label).join(", ")})`, Math.max(wait, 5_000));
     }
@@ -110,13 +118,19 @@ export class CompatibleProvider implements LlmProvider {
       } catch (e) {
         const { message, status, retryAfterMs } = describe(e);
         errors.push(`${ep.label}: ${message}`);
-        const transient = status === 429 || status === 413 || (status !== undefined && status >= 500) || e instanceof OpenAI.APIConnectionError;
+        const transient = (status === 429 && !/insufficient[_ ]quota|no credits|credit[_ ]balance/i.test(message)) || status === 413 || (status !== undefined && status >= 500) || e instanceof OpenAI.APIConnectionError;
         if (transient) {
           retryable = true;
           cooldownUntil.set(keyOf(ep), Date.now() + (retryAfterMs ?? DEFAULT_COOLDOWN_MS));
+          cooldownReason.set(keyOf(ep), { kind: "rate", message });
         }
-        if (status === 401 || status === 402 || status === 403) cooldownUntil.set(keyOf(ep), Date.now() + ACCOUNT_COOLDOWN_MS);
-        if (status !== 429 && status !== 413) allRateLimited = false;
+        // Out of credit is not a rate limit, even when a provider reports it as 429 (OpenAI: insufficient_quota).
+        const noCredit = status === 402 || /insufficient[_ ](quota|balance)|credit[_ ]balance|no credits|billing/i.test(message);
+        if (noCredit || status === 401 || status === 403) {
+          cooldownUntil.set(keyOf(ep), Date.now() + ACCOUNT_COOLDOWN_MS);
+          cooldownReason.set(keyOf(ep), { kind: "account", message });
+        }
+        if ((status !== 429 && status !== 413) || noCredit) allRateLimited = false;
         if (e instanceof LlmError && e.retryable) retryable = true;
       }
     }
@@ -205,5 +219,6 @@ function describe(e: unknown): { message: string; status?: number; retryAfterMs?
 /** Test hook. */
 export function _resetCompatibleState() {
   cooldownUntil.clear();
+  cooldownReason.clear();
   noStrictSchema.clear();
 }
