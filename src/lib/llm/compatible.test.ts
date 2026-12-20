@@ -91,6 +91,18 @@ describe("CompatibleProvider", () => {
     expect(e.message).toMatch(/No LLM provider is usable — openai: .*no credits/i);
   });
 
+  it("OpenRouter: requires strict-JSON hosts, and falls back to JSON mode when none exist (404)", async () => {
+    const f = fakeFetch((c) =>
+      (c.body.response_format as { type: string }).type === "json_schema"
+        ? { status: 404, json: { error: { message: "No endpoints found that can handle the requested parameters." } } }
+        : ok('{"ok":true}'),
+    );
+    const r = await new CompatibleProvider([ep("openrouter")], "free", f.fn).complete(req);
+    expect(r.text).toBe('{"ok":true}');
+    expect(f.calls[0].body.provider).toEqual({ require_parameters: true });
+    expect(f.calls[1].body.provider).toBeUndefined(); // JSON mode drops the routing restriction
+  });
+
   it("does not retry when keys are rejected", async () => {
     const f = fakeFetch(() => err(401, "invalid api key"));
     const e = await new CompatibleProvider([ep("groq")], "free", f.fn).complete(req).catch((x) => x);

@@ -44,7 +44,8 @@ const PRESETS = [
     baseURL: "https://openrouter.ai/api/v1",
     key: "OPENROUTER_API_KEY",
     modelVar: "OPENROUTER_MODEL",
-    model: "openai/gpt-oss-120b:free",
+    // Tested Dec 2026: Nemotron Super returns valid strict JSON; GLM/Gemma are often busy (429) but usable spares.
+    model: "nvidia/nemotron-3.5-super-vl:free,z-ai/glm-5.3:free,google/gemma-4-31b-it:free",
   },
   // Paid, last resort: only used when every provider above is unavailable.
   { id: "openai", label: "OpenAI", baseURL: "https://api.openai.com/v1", key: "OPENAI_API_KEY", modelVar: "OPENAI_FALLBACK_MODEL", model: "gpt-5.4-mini,gpt-4.1-mini" },
@@ -153,8 +154,13 @@ export class CompatibleProvider implements LlmProvider {
       model: ep.model,
       max_completion_tokens: Math.min(req.maxTokens, MAX_OUTPUT_TOKENS),
       ...reasoning,
+      // OpenRouter: only route to upstream providers that honour response_format (strict JSON).
+      ...(ep.id === "openrouter" ? { provider: { require_parameters: true } } : {}),
     };
 
+    // JSON mode doesn't need hosts that honour json_schema, so drop OpenRouter's routing restriction there.
+    const { provider: _routing, ...jsonModeBase } = base as typeof base & { provider?: unknown };
+    void _routing;
     let res: OpenAI.Chat.Completions.ChatCompletion;
     if (!noStrictSchema.has(strictKey)) {
       try {
@@ -169,12 +175,16 @@ export class CompatibleProvider implements LlmProvider {
         return toResponse(res, ep);
       } catch (e) {
         // Model/endpoint doesn't do strict schemas → fall back to JSON mode with the schema in the prompt.
-        if (!(e instanceof OpenAI.BadRequestError) || !/response_format|json_schema|schema|structured/i.test(e.message)) throw e;
+        // Some gateways (OpenRouter: "Provider returned error") don't say *why* a request was rejected, so any 400 at
+        // the strict-schema step gets one retry in plain JSON mode before giving up.
+        // OpenRouter 404 "No endpoints found that can handle the requested parameters": no host supports strict JSON.
+        const noStrictHost = e instanceof OpenAI.NotFoundError && /requested parameters/i.test(e.message);
+        if (!(e instanceof OpenAI.BadRequestError) && !noStrictHost) throw e;
         noStrictSchema.add(strictKey);
       }
     }
     res = await client.chat.completions.create({
-      ...base,
+      ...jsonModeBase,
       messages: [
         {
           role: "system",
