@@ -3,6 +3,9 @@ import type { Creator, MessageChannel, Settings } from "@/lib/types";
 import type { AnalysisResult } from "./analysis";
 import { renderEvidence, type Evidence } from "./evidence";
 
+/** First-version price range for software clients (the business goal: $500–1,000 per client). Only mentioned when you tick "mention budget". */
+export const BUDGET_RANGE = "$500–1,000";
+
 export const OutreachSchema = z.object({
   observation: z.object({
     text: z.string().describe("One specific, genuine observation about their content, in plain words"),
@@ -59,7 +62,7 @@ export function buildOutreachPrompt(args: {
 }): string {
   const { creator: c, settings: s } = args;
   const prop = {
-    mvp: "Option A: build a customised MVP for them (initial budget $1,500–$2,000 — only mention the figure if BUDGET_ALLOWED is yes).",
+    mvp: `Option A: build a customised first version for them (typical budget ${BUDGET_RANGE} — only mention the figure if BUDGET_ALLOWED is yes).`,
     partnership: "Option B: a partnership — the sender contributes engineering/product, the creator contributes domain knowledge, feedback and possibly distribution.",
     open: "Keep it open: invite a conversation about problems they face that software could solve; either a custom build or a partnership could follow later.",
   }[args.proposition];

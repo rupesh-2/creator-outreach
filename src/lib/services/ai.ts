@@ -5,6 +5,9 @@ import { ANALYSIS_SYSTEM, AnalysisSchema, buildAnalysisPrompt, groundAnalysis, t
 import { buildEvidence, type Evidence } from "@/lib/ai/evidence";
 import { OUTREACH_SYSTEM, OutreachSchema, availableChannels, buildOutreachPrompt, fallbackChannel, lintOutreach } from "@/lib/ai/outreach";
 import { generateJson } from "@/lib/llm";
+import { modes } from "@/lib/modes";
+import { detectOpportunities } from "@/lib/opportunities/rules";
+import { buildTemplateOutreach } from "@/lib/outreach/template";
 import type { Creator, CreatorPost, MessageChannel } from "@/lib/types";
 import { advanceStatus, rescoreCreator } from "./creators";
 import { getSettings } from "./settings";
@@ -19,6 +22,11 @@ async function loadCreator(db: SupabaseClient, ownerId: string, creatorId: strin
     .order("posted_at", { ascending: false, nullsFirst: false })
     .limit(15);
   return { creator, posts: (posts ?? []) as CreatorPost[] };
+}
+
+/** Never draft for someone who opted out or declined. */
+function assertDraftable(c: Creator) {
+  if (c.status === "do_not_contact" || c.status === "lost") throw new Error(`This lead is marked “${c.status.replace(/_/g, " ")}”: no drafts.`);
 }
 
 /** Settings model fields apply to Anthropic/OpenAI only; free providers pick their own model per endpoint. */
@@ -68,11 +76,56 @@ export interface OutreachOptions {
   includeBudget: boolean;
   extraInstructions?: string;
   fresh?: boolean;
+  /** template = rule-based, free, no AI (the default when AI is off). ai = grounded in the latest AI analysis. */
+  engine?: "template" | "ai";
+  /** Which rule-based opportunity to lead with (template engine); defaults to the strongest. */
+  opportunityId?: string;
+}
+
+/** Free drafts from the strongest (or chosen) rule-based opportunity. No AI, no analysis needed. */
+export async function generateTemplateOutreach(db: SupabaseClient, ownerId: string, creatorId: string, opts: OutreachOptions) {
+  const settings = await getSettings(db, ownerId);
+  const { creator } = await loadCreator(db, ownerId, creatorId);
+  assertDraftable(creator);
+  const ideas = detectOpportunities(creator.opportunity_breakdown);
+  if (!ideas.length)
+    throw new Error("No software opportunity in the evidence yet: research their website, or record what you know under “Your evidence”, then try again.");
+  const opportunity = ideas.find((o) => o.id === opts.opportunityId) ?? ideas[0];
+  const { result: out, evidence, issues } = buildTemplateOutreach({ creator, opportunity, settings, proposition: opts.proposition, includeBudget: opts.includeBudget });
+  const channels = availableChannels(creator);
+  const recommended = fallbackChannel(channels);
+  const dm = channels.find((ch) => ch !== "email");
+  const batch = randomUUID();
+  const meta = {
+    engine: "template",
+    opportunity: { id: opportunity.id, title: opportunity.title, strength: opportunity.strength },
+    observation: out.observation,
+    why_good_candidate: out.why_good_candidate,
+    evidence,
+    channel_reason: out.channel_reason,
+    issues,
+    options: opts,
+  };
+  await db.from("messages").update({ state: "discarded" }).eq("creator_id", creatorId).eq("owner_id", ownerId).eq("state", "draft");
+  const base = { owner_id: ownerId, creator_id: creatorId, analysis_id: null, batch_id: batch, state: "draft", meta, rationale: out.why_good_candidate.text };
+  const rows = [
+    ...(channels.includes("email")
+      ? [{ ...base, channel: "email", kind: "initial", subject: out.email_subject, body: out.email_body, generated_body: out.email_body, recommended: recommended === "email" }]
+      : []),
+    ...(dm ? [{ ...base, channel: dm, kind: "initial", body: out.instagram_dm, generated_body: out.instagram_dm, recommended: recommended === dm }] : []),
+    { ...base, channel: recommended, kind: "follow_up", body: out.follow_up, generated_body: out.follow_up, recommended: false },
+  ];
+  const { error } = await db.from("messages").insert(rows);
+  if (error) throw error;
+  await advanceStatus(db, ownerId, creatorId, "ready_for_review");
+  return { batchId: batch, issues, opportunity: opportunity.title };
 }
 
 export async function generateOutreach(db: SupabaseClient, ownerId: string, creatorId: string, opts: OutreachOptions) {
+  if (opts.engine === "template" || (!opts.engine && modes().ai === "disabled")) return generateTemplateOutreach(db, ownerId, creatorId, opts);
   const settings = await getSettings(db, ownerId);
   const { creator } = await loadCreator(db, ownerId, creatorId);
+  assertDraftable(creator);
 
   const { data: analysis } = await db
     .from("analyses")
@@ -82,7 +135,7 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
-  if (!analysis) throw new Error("Run the AI analysis first — outreach is grounded in it.");
+  if (!analysis) throw new Error("Run the AI analysis first (AI drafts are grounded in it), or use the free template drafts.");
   const evidence = analysis.evidence as Evidence[];
   const channels = availableChannels(creator);
   if (!channels.length) throw new Error("No way to contact this lead yet: add a business email (or the profile that has messaging) first.");
@@ -108,7 +161,7 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
     ? out.channel_reason
     : `${recommended} chosen automatically (model suggested an unavailable channel).`;
   const batch = randomUUID();
-  const meta = { observation: out.observation, why_good_candidate: out.why_good_candidate, channel_reason: channelReason, issues, options: opts };
+  const meta = { engine: "ai", observation: out.observation, why_good_candidate: out.why_good_candidate, channel_reason: channelReason, issues, options: opts };
 
   // Discard older unsent drafts so the review queue shows only the latest batch.
   await db.from("messages").update({ state: "discarded" }).eq("creator_id", creatorId).eq("owner_id", ownerId).eq("state", "draft");

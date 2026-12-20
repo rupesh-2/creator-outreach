@@ -11,13 +11,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { AnalysisResult } from "@/lib/ai/analysis";
 import type { Evidence } from "@/lib/ai/evidence";
-import type { LintIssue } from "@/lib/ai/outreach";
+import { BUDGET_RANGE, type LintIssue } from "@/lib/ai/outreach";
+import { modes } from "@/lib/modes";
+import { detectOpportunities } from "@/lib/opportunities/rules";
 import { compact } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
 import type { Creator, Message } from "@/lib/types";
 import { approve, discard, generate, saveDraft } from "../actions";
 
-const LIMITS: Record<string, number> = { instagram_dm: 450, tiktok_dm: 450, follow_up: 300 };
+const LIMITS: Record<string, number> = { instagram_dm: 450, tiktok_dm: 450, linkedin_message: 450, x_dm: 450, follow_up: 300 };
 const TITLES: Record<string, string> = {
   "initial:instagram_dm": "Instagram DM",
   "initial:tiktok_dm": "TikTok message",
@@ -25,9 +27,16 @@ const TITLES: Record<string, string> = {
   "follow_up:email": "Follow-up (email)",
   "follow_up:instagram_dm": "Follow-up (Instagram DM)",
   "follow_up:tiktok_dm": "Follow-up (TikTok DM)",
+  "initial:linkedin_message": "LinkedIn message",
+  "initial:x_dm": "X message",
+  "follow_up:linkedin_message": "Follow-up (LinkedIn)",
+  "follow_up:x_dm": "Follow-up (X)",
 };
 
 interface Meta {
+  engine?: "ai" | "template";
+  opportunity?: { id: string; title: string; strength: string };
+  evidence?: Evidence[];
   observation?: { text: string; evidence: string[] };
   why_good_candidate?: { text: string; evidence: string[] };
   channel_reason?: string;
@@ -49,7 +58,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
     const list = (data ?? []) as Creator[];
     return (
       <>
-        <PageHeader title="Message Generator" description="Pick a creator to generate and review personalised outreach." />
+        <PageHeader title="Message Generator" description="Pick a lead to draft and review personalised outreach. Template drafts are free and need no AI." />
         {list.length ? (
           <div className="overflow-hidden rounded-xl border">
             <ul className="divide-y">
@@ -57,9 +66,10 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
                 <li key={c.id}>
                   <Link href={`/messages?creator=${c.id}`} className="flex items-center gap-3 p-3 hover:bg-muted/40">
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium">@{c.handle}</div>
+                      <div className="font-medium">{c.platform === "google_maps" ? (c.display_name ?? c.handle) : `@${c.handle}`}</div>
                       <div className="text-xs text-muted-foreground">
-                        {c.platform} · {compact(c.followers)} followers {c.business_email ? "· has business email" : ""}
+                        {c.platform === "google_maps" ? "Google Maps" : `${c.platform} · ${compact(c.followers)} followers`} {c.business_email ? "· has business email" : ""}
+                        {detectOpportunities(c.opportunity_breakdown)[0] && <> · idea: {detectOpportunities(c.opportunity_breakdown)[0].title}</>}
                       </div>
                     </div>
                     <StatusBadge status={c.status} />
@@ -70,7 +80,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             </ul>
           </div>
         ) : (
-          <Empty>No analyzed creators yet. Run AI analysis first — outreach is grounded in it.</Empty>
+          <Empty>No leads in research, qualified or ready-for-review stages yet.</Empty>
         )}
       </>
     );
@@ -87,16 +97,21 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const batchId = messages[0]?.batch_id;
   const batch = messages.filter((m) => m.batch_id === batchId);
   const meta = (batch[0] as unknown as { meta?: Meta })?.meta ?? {};
-  const evidence = new Map(((analysis?.evidence ?? []) as Evidence[]).map((e) => [e.id, e]));
+  const evidence = new Map([...((analysis?.evidence ?? []) as Evidence[]), ...(meta.evidence ?? [])].map((e) => [e.id, e]));
+  const ideas = detectOpportunities(c.opportunity_breakdown);
+  const aiOn = modes().ai !== "disabled";
   const blocked = c.status === "do_not_contact" || c.status === "lost";
   const order = ["instagram_dm", "tiktok_dm", "email"];
   const sorted = [...batch].sort((a, b) => (a.kind === b.kind ? order.indexOf(a.channel) - order.indexOf(b.channel) : a.kind === "initial" ? -1 : 1));
 
   return (
     <>
-      <PageHeader title={`Outreach for @${c.handle}`} description={`${c.platform} · ${compact(c.followers)} followers${c.business_email ? ` · ${c.business_email}` : ""}`}>
+      <PageHeader
+        title={`Outreach for ${c.platform === "google_maps" ? (c.display_name ?? c.handle) : `@${c.handle}`}`}
+        description={`${c.platform === "google_maps" ? "Google Maps" : `${c.platform} · ${compact(c.followers)} followers`}${c.business_email ? ` · ${c.business_email}` : ""}`}
+      >
         <Link href={`/creators/${c.id}`} className="text-sm underline">
-          Creator details
+          Lead details
         </Link>
       </PageHeader>
 
@@ -117,41 +132,67 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
         <div className="space-y-4">
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Generate</CardTitle>
-              <CardDescription>Uses the latest AI analysis and only cites collected evidence.</CardDescription>
+              <CardTitle className="text-base">Draft messages</CardTitle>
+              <CardDescription>
+                Template drafts are free: built from the rule-based opportunity and its evidence, no AI. AI drafts use your latest AI analysis.
+              </CardDescription>
             </CardHeader>
             <CardContent>
-              {analysis ? (
+              {ideas.length || analysis ? (
                 <ActionForm action={generate} className="space-y-3">
                   <input type="hidden" name="creatorId" value={c.id} />
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Writer</Label>
+                    <NativeSelect name="engine" defaultValue={ideas.length ? "template" : "ai"} className="w-full">
+                      <option value="template" disabled={!ideas.length}>
+                        Template, free{ideas.length ? "" : " (no opportunity found yet)"}
+                      </option>
+                      <option value="ai" disabled={!analysis || !aiOn}>
+                        AI{!aiOn ? " (AI is off)" : !analysis ? " (run AI analysis first)" : ""}
+                      </option>
+                    </NativeSelect>
+                  </div>
+                  {ideas.length > 0 && (
+                    <div className="space-y-1.5">
+                      <Label className="text-xs">Lead with (template)</Label>
+                      <NativeSelect name="opportunityId" defaultValue={ideas[0].id} className="w-full">
+                        {ideas.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.title} ({o.strength})
+                          </option>
+                        ))}
+                      </NativeSelect>
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     <Label className="text-xs">Collaboration angle</Label>
                     <NativeSelect name="proposition" defaultValue="open" className="w-full">
                       <option value="open">Open conversation (recommended first touch)</option>
-                      <option value="mvp">Option A — custom MVP build</option>
+                      <option value="mvp">Option A — build a first version</option>
                       <option value="partnership">Option B — partnership</option>
                     </NativeSelect>
                   </div>
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" name="includeBudget" /> Mention the $1.5–2k budget
+                    <input type="checkbox" name="includeBudget" /> Mention the {BUDGET_RANGE} budget
                   </label>
                   <div className="space-y-1.5">
-                    <Label className="text-xs">Extra instructions (optional)</Label>
-                    <Textarea name="extra" rows={3} placeholder="e.g. keep it under 3 sentences; mention I'm also a runner" />
+                    <Label className="text-xs">Extra instructions (AI only, optional)</Label>
+                    <Textarea name="extra" rows={2} placeholder="e.g. keep it under 3 sentences; mention I'm also a runner" />
                   </div>
-                  {batch.length > 0 && (
+                  {batch.length > 0 && aiOn && (
                     <label className="flex items-center gap-2 text-sm">
-                      <input type="checkbox" name="fresh" defaultChecked /> Fresh generation (skip cache)
+                      <input type="checkbox" name="fresh" defaultChecked /> Fresh AI generation (skip cache)
                     </label>
                   )}
                   <SubmitButton className="w-full" disabled={blocked} pendingText="Writing…">
-                    {batch.length ? "Regenerate" : "Generate messages"}
+                    {batch.length ? "Redraft" : "Draft messages"}
                   </SubmitButton>
-                  {batch.length > 0 && <p className="text-xs text-muted-foreground">Regenerating discards current unapproved drafts.</p>}
+                  {batch.length > 0 && <p className="text-xs text-muted-foreground">Redrafting discards current unapproved drafts.</p>}
                 </ActionForm>
               ) : (
                 <Empty>
-                  Run the <Link href={`/creators/${c.id}`} className="underline">AI analysis</Link> first.
+                  No software opportunity in the evidence yet. On the <Link href={`/creators/${c.id}`} className="underline">lead page</Link>, research
+                  their website or record what you know under “Your evidence”.
                 </Empty>
               )}
             </CardContent>
@@ -188,7 +229,12 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             <>
               <Card>
                 <CardHeader>
-                  <CardTitle className="text-base">Why this creator</CardTitle>
+                  <CardTitle className="text-base">
+                    Why this lead{" "}
+                    <span className="text-xs font-normal text-muted-foreground">
+                      · {meta.engine === "template" ? `template draft: ${meta.opportunity?.title ?? ""}` : "AI draft"}
+                    </span>
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   {meta.why_good_candidate && (

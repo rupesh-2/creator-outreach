@@ -5,6 +5,8 @@ import { ActionForm } from "@/components/action-form";
 import { AnalysisView } from "@/components/analysis-view";
 import { ConfidenceTag, OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
 import { EvidenceCard } from "@/components/evidence-card";
+import { IdeasCard } from "@/components/ideas-card";
+import { detectOpportunities } from "@/lib/opportunities/rules";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { NativeSelect } from "@/components/native-select";
 import { Empty, Stat } from "@/components/page-header";
@@ -43,6 +45,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
   const dnc = c.status === "do_not_contact";
   const biz = c.platform === "google_maps";
   const sb = c.score_breakdown;
+  const ideas = detectOpportunities(c.opportunity_breakdown);
 
   return (
     <>
@@ -106,7 +109,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
               {analysis ? "Re-run analysis" : "Run AI analysis"}
             </SubmitButton>
           </ActionForm>
-          <Button size="sm" disabled={!analysis || dnc} render={<Link href={`/messages?creator=${c.id}`} />}>
+          <Button size="sm" disabled={dnc || (!analysis && !ideas.length)} render={<Link href={`/messages?creator=${c.id}`} />}>
             Write outreach
           </Button>
         </div>
@@ -146,6 +149,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
             pages={webPages ?? []}
             adjustments={adjustments ?? []}
           />
+          <IdeasCard creatorId={c.id} ideas={ideas} blocked={dnc || c.status === "lost"} />
           <EvidenceCard creatorId={c.id} rows={evidence.data ?? []} unavailable={!!evidence.error} />
           <Card>
             <CardHeader>

@@ -287,8 +287,11 @@ export const generate = action(async ({ supabase, user }, fd) => {
     includeBudget: fd.get("includeBudget") === "on",
     extraInstructions: s(fd, "extra") || undefined,
     fresh: fd.get("fresh") === "on",
+    engine: s(fd, "engine") === "ai" ? "ai" : s(fd, "engine") === "template" ? "template" : undefined,
+    opportunityId: s(fd, "opportunityId") || undefined,
   });
-  return r.issues.length ? `Drafts ready — ${r.issues.length} item(s) flagged for review.` : "Drafts ready for review.";
+  const what = "opportunity" in r ? `Template drafts ready (${r.opportunity})` : "AI drafts ready";
+  return r.issues.length ? `${what} — ${r.issues.length} item(s) flagged for review.` : `${what} for review.`;
 });
 
 // ───────────────────────── messages ─────────────────────────
