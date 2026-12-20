@@ -76,9 +76,14 @@ export interface ScoreComponent {
   reason: string;
   /** measured = computed from collected data; estimated = proxy/heuristic; insufficient_data = not enough evidence */
   confidence: "measured" | "estimated" | "insufficient_data";
+  /** false = doesn't apply to this kind of lead (e.g. posting consistency for a Google Maps listing); left out of the total. */
+  applicable?: boolean;
+  /** Evidence you recorded that contributed to this factor. */
+  evidence?: { category: "confirmed" | "observed"; excerpt: string; url?: string | null }[];
 }
 
 export interface ScoreBreakdown {
+  version?: number;
   total: number;
   priority: Priority;
   components: ScoreComponent[];
@@ -198,6 +203,8 @@ export interface Settings {
   auto_draft_include_budget: boolean;
   email_signature: string;
   target_countries: string[];
+  /** Scoring weights and thresholds (migration 0008); missing/partial values fall back to defaults. */
+  scoring_config?: unknown;
 }
 
 export type EvidenceCategory = "confirmed" | "observed" | "hypothesis";

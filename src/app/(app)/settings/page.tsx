@@ -15,7 +15,10 @@ import { allowedEmails, llmProviderAllowed, modes } from "@/lib/modes";
 import { PLATFORM_LABELS, PLATFORMS } from "@/lib/types";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
-import { addDncEntry, processQueue, saveSettings } from "../actions";
+import { OPPORTUNITY_FACTORS, QUALITY_FACTORS, resolveScoringConfig } from "@/lib/scoring/config";
+import { addDncEntry, processQueue, saveScoringConfig, saveSettings } from "../actions";
+
+const sum = (r: Record<string, number>) => Object.values(r).reduce((a, b) => a + b, 0);
 
 export default async function SettingsPage() {
   const { supabase, user } = await requireUser();
@@ -30,11 +33,13 @@ export default async function SettingsPage() {
   const llm = (id: string, configured: boolean): Status => (!configured ? "missing" : llmProviderAllowed(id, m) ? "on" : "off");
   const freeModels = allowedEndpoints().map(({ label, model }) => ({ label, model }));
   const freeCount = freeModels.length;
+  const sc = resolveScoringConfig(s.scoring_config);
 
   return (
     <>
       <PageHeader title="Settings & Integrations" />
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
+        <div className="space-y-6">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Workspace</CardTitle>
@@ -159,6 +164,55 @@ export default async function SettingsPage() {
             </ActionForm>
           </CardContent>
         </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Scoring weights</CardTitle>
+            <CardDescription>
+              Points each factor can earn. Each score is the points earned ÷ the weights that apply to the lead × 100, so it stays 0–100 even if your
+              weights don&apos;t add up to 100. A weight of 0 switches a factor off. Use “Rescore all” in Discovery after saving.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ActionForm action={saveScoringConfig} className="space-y-5">
+              <fieldset className="grid gap-3 sm:grid-cols-2">
+                <legend className="mb-2 text-sm font-medium">Software opportunity (sum {sum(sc.opportunity)})</legend>
+                {OPPORTUNITY_FACTORS.map((f) => (
+                  <F key={f.key} label={`${f.label} (default ${f.weight})`}>
+                    <Input name={`opportunity.${f.key}`} type="number" min={0} max={100} step={1} required defaultValue={sc.opportunity[f.key]} />
+                  </F>
+                ))}
+              </fieldset>
+              <fieldset className="grid gap-3 sm:grid-cols-3">
+                <legend className="mb-2 text-sm font-medium">Opportunity bands</legend>
+                <F label="High opportunity ≥">
+                  <Input name="thresholds.high" type="number" min={0} max={100} required defaultValue={sc.thresholds.high} />
+                </F>
+                <F label="Promising ≥">
+                  <Input name="thresholds.promising" type="number" min={0} max={100} required defaultValue={sc.thresholds.promising} />
+                </F>
+                <F label="Needs research ≥ (qualifies)">
+                  <Input name="thresholds.research" type="number" min={0} max={100} required defaultValue={sc.thresholds.research} />
+                </F>
+              </fieldset>
+              <fieldset className="grid gap-3 sm:grid-cols-2">
+                <legend className="mb-2 text-sm font-medium">Quality (sum {sum(sc.quality)})</legend>
+                {QUALITY_FACTORS.map((f) => (
+                  <F key={f.key} label={`${f.label} (default ${f.weight})`}>
+                    <Input name={`quality.${f.key}`} type="number" min={0} max={100} step={1} required defaultValue={sc.quality[f.key]} />
+                  </F>
+                ))}
+              </fieldset>
+              <div className="flex flex-wrap items-center gap-4">
+                <SubmitButton>Save weights</SubmitButton>
+                <label className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <input type="checkbox" name="reset" /> Reset to defaults instead
+                </label>
+              </div>
+            </ActionForm>
+          </CardContent>
+        </Card>
+        </div>
 
         <div className="space-y-6">
           <Card>

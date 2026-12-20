@@ -18,7 +18,7 @@ const CATEGORY: Record<EvidenceCategory, [string, string]> = {
   hypothesis: ["Hypothesis", "text-amber-700 dark:text-amber-400"],
 };
 
-const SOURCE: Record<string, string> = { bio: "Bio", caption: "Post", website: "Website", link: "Link", metrics: "Metrics", profile: "Profile", manual: "Manual", ai: "AI (cited)" };
+const SOURCE: Record<string, string> = { bio: "Bio", caption: "Post", website: "Website", link: "Link", metrics: "Metrics", profile: "Listing/profile", manual: "You", import: "Import", ai: "AI (cited)" };
 
 /** Software Opportunity Score with its factors, the evidence behind every point, website research, and adjustments. */
 export function OpportunityCard({
@@ -45,8 +45,8 @@ export function OpportunityCard({
             Software opportunity <OpportunityBadge priority={priority} score={score} />
           </CardTitle>
           <CardDescription>
-            How strongly the public evidence points to a real business with problems software could solve. Points only come from quoted evidence —
-            never from niche alone.
+            How strongly the evidence points to a real business with problems software could solve. Points only come from quoted evidence —
+            never from niche alone, never from hypotheses. Each phrase or link counts once.
           </CardDescription>
         </div>
         <ActionForm action={researchWebsite}>
@@ -77,8 +77,8 @@ export function OpportunityCard({
                 <li key={f.key}>
                   <details className="group">
                     <summary className="flex cursor-pointer list-none items-center gap-3 px-3 py-2 text-sm select-none">
-                      <span className={cn("w-12 text-right font-medium tabular-nums", f.points === 0 && "text-muted-foreground")}>
-                        {f.points}/{f.max}
+                      <span className={cn("w-14 text-right font-medium tabular-nums", f.points === 0 && "text-muted-foreground")}>
+                        {Math.round(f.points * 10) / 10}/{f.max}
                       </span>
                       <span className="flex-1">{f.label}</span>
                       <span className="text-xs text-muted-foreground">{f.evidence.length ? `${f.evidence.length} evidence` : "no evidence"}</span>
@@ -107,6 +107,23 @@ export function OpportunityCard({
                 </li>
               ))}
             </ul>
+            {breakdown.hypotheses && breakdown.hypotheses.length > 0 && (
+              <div className="text-sm">
+                <div className="mb-1 text-xs font-medium">Hypotheses (not scored)</div>
+                <ul className="space-y-1 text-xs text-muted-foreground">
+                  {breakdown.hypotheses.map((h, i) => (
+                    <li key={i}>
+                      <span className={CATEGORY.hypothesis[1]}>Hypothesis</span> · {SOURCE[h.source] ?? h.source} · “{h.excerpt}”
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {breakdown.version < 2
+                ? "Scored with the old rules: use “Rescore all” in Discovery to update."
+                : `Bands: high ≥ ${breakdown.thresholds?.high ?? 80}, promising ≥ ${breakdown.thresholds?.promising ?? 65}, needs research ≥ ${breakdown.thresholds?.research ?? 50}. Leads at or above “needs research” move from research pending to qualified.`}
+            </p>
           </>
         )}
 

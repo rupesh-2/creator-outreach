@@ -18,9 +18,9 @@ import {
 } from "@/lib/ingestion/apify";
 import { inTargetRegion } from "@/lib/ingestion/region";
 import { analyzeCreator, generateOutreach, type OutreachOptions } from "@/lib/services/ai";
-import { upsertCreators, type ImportSummary } from "@/lib/services/creators";
+import { rescoreCreator, upsertCreators, type ImportSummary } from "@/lib/services/creators";
 import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
-import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
+import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import type { Platform, Settings } from "@/lib/types";
 import { truncate } from "@/lib/text";
@@ -178,8 +178,8 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
     case "fetch_web": {
       const creatorId = String(p.creatorId);
       const web = await fetchCreatorWeb(db, owner, creatorId, { force: !!p.force });
-      const opp = await rescoreOpportunity(db, owner, creatorId);
-      return { ...web, opportunity: opp.total, priority: opp.priority };
+      const { opportunity: opp, quality } = await rescoreCreator(db, owner, creatorId);
+      return { ...web, opportunity: opp.total, priority: opp.priority, quality: quality.total };
     }
     case "send_email": {
       if (mode.email !== "resend") return { skipped: EMAIL_MANUAL_MESSAGE };

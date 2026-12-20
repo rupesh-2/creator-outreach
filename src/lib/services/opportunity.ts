@@ -1,8 +1,11 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { fetchWebPage, normalizeUrl } from "@/lib/ingestion/web";
-import { prospectScore, scoreOpportunity, type OpportunityBreakdown } from "@/lib/scoring/opportunity";
+import { resolveScoringConfig, type ScoringConfig } from "@/lib/scoring/config";
+import { prospectScore, scoreOpportunity, type ManualEvidence, type OpportunityBreakdown } from "@/lib/scoring/opportunity";
+import type { EvidenceRecord } from "@/lib/types";
 import { recordScore } from "./score-history";
+import { getSettings } from "./settings";
 
 /** Link-in-bio hubs: their outbound links (store, booking, site) are the real evidence. */
 const HUB = /(linktr\.ee|beacons\.ai|stan\.store|linkin\.bio|hoo\.be|campsite\.bio|bio\.link|lnk\.bio|msha\.ke|snipfeed\.co|tap\.bio|carrd\.co|withkoji\.com)/i;
@@ -81,19 +84,53 @@ export async function fetchCreatorWeb(db: SupabaseClient, ownerId: string, creat
   return { fetched, ok, skipped, note: null as string | null };
 }
 
-/** Recompute the Software Opportunity Score from everything stored for the creator. */
-export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, creatorId: string): Promise<OpportunityBreakdown> {
-  const [{ data: c }, { data: posts }, { data: pages }, { data: adj }] = await Promise.all([
+/** Evidence you recorded for a lead, oldest first. Empty before migration 0006 (no table yet). */
+export async function loadManualEvidence(db: SupabaseClient, creatorId: string): Promise<ManualEvidence[]> {
+  const { data, error } = await db
+    .from("evidence")
+    .select("factor, category, signal, excerpt, url, evidence_date, source")
+    .eq("creator_id", creatorId)
+    .order("created_at", { ascending: true });
+  if (error) {
+    if (/evidence/.test(error.message)) return [];
+    throw error;
+  }
+  return ((data ?? []) as Pick<EvidenceRecord, "factor" | "category" | "signal" | "excerpt" | "url" | "evidence_date" | "source">[]).map((e) => ({
+    factor: e.factor,
+    category: e.category,
+    signal: e.signal,
+    excerpt: e.excerpt,
+    url: e.url,
+    date: e.evidence_date,
+    source: e.source,
+  }));
+}
+
+export interface ScoringContext {
+  config?: ScoringConfig;
+  manual?: ManualEvidence[];
+}
+
+/**
+ * Recompute the Software Opportunity Score from everything stored for the lead. Prefer rescoreCreator, which also
+ * refreshes the Quality Score (its monetization factor reads this score's business evidence).
+ */
+export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, creatorId: string, ctx: ScoringContext = {}): Promise<OpportunityBreakdown> {
+  const [{ data: c }, { data: posts }, { data: pages }, { data: adj }, config, manual] = await Promise.all([
     db.from("creators").select("platform, niche, review_count, raw, bio, external_url, business_email, followers, engagement_rate, score, opportunity_score, opportunity_breakdown").eq("id", creatorId).eq("owner_id", ownerId).single(),
     db.from("creator_posts").select("caption, url, posted_at").eq("creator_id", creatorId).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
     db.from("web_pages").select("url, final_url, text, links, status").eq("creator_id", creatorId),
     db.from("score_adjustments").select("delta").eq("creator_id", creatorId).eq("score", "opportunity"),
+    ctx.config ?? getSettings(db, ownerId).then((st) => resolveScoringConfig(st.scoring_config)),
+    ctx.manual ?? loadManualEvidence(db, creatorId),
   ]);
   if (!c) throw new Error("Creator not found");
   const fetched = pages ?? [];
   const okPages = fetched.filter((p) => p.status === "ok");
   const raw = (c.raw ?? {}) as { bookingLinks?: string[]; reserveTableUrl?: string | null };
   const breakdown = scoreOpportunity({
+    config,
+    manual,
     listing:
       c.platform === "google_maps"
         ? {

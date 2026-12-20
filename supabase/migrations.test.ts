@@ -151,4 +151,12 @@ describe("0006 lead pipeline migration", () => {
     const { rows: still } = await db.query<{ prospect_id: string | null }>(`select prospect_id from creators where id = $1`, [c]);
     expect(still[0].prospect_id).toBeNull();
   });
+
+  it("settings.scoring_config defaults to {} and must be a JSON object", async () => {
+    await db.query(`insert into settings (owner_id) values ($1) on conflict do nothing`, [owner]);
+    const { rows } = await db.query<{ scoring_config: unknown }>(`select scoring_config from settings where owner_id = $1`, [owner]);
+    expect(rows[0].scoring_config).toEqual({});
+    await db.query(`update settings set scoring_config = '{"thresholds":{"high":85}}' where owner_id = $1`, [owner]);
+    await expect(db.query(`update settings set scoring_config = '[1,2]' where owner_id = $1`, [owner])).rejects.toThrow(/check/);
+  });
 });

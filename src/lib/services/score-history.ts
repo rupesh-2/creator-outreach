@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-/** Bump when the quality scoring rules change, so history shows which rules produced a score. */
-export const QUALITY_SCORE_VERSION = 1;
+export { QUALITY_SCORE_VERSION } from "@/lib/scoring/score";
 
 /** Audit trail: one score_history row per change of total or rules version. */
 export async function recordScore(

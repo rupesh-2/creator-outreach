@@ -2,10 +2,11 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { NormalizedCreator } from "@/lib/ingestion/normalize";
 import { inferRegion } from "@/lib/ingestion/region";
 import { aggregate, type AggregateMetrics } from "@/lib/scoring/metrics";
-import { scoreBusiness } from "@/lib/scoring/business";
-import { scoreCreator } from "@/lib/scoring/score";
+import { resolveScoringConfig } from "@/lib/scoring/config";
+import { factorShare, prospectScore, type OpportunityBreakdown } from "@/lib/scoring/opportunity";
+import { scoreBusiness, scoreCreator } from "@/lib/scoring/score";
 import { PRE_CONTACT_STATUSES, type Creator, type CreatorPost, type CreatorStatus, type DataSource, type Settings } from "@/lib/types";
-import { rescoreOpportunity } from "./opportunity";
+import { loadManualEvidence, rescoreOpportunity } from "./opportunity";
 import { QUALITY_SCORE_VERSION, recordScore } from "./score-history";
 import { getSettings } from "./settings";
 
@@ -101,7 +102,11 @@ export async function upsertCreators(
   return summary;
 }
 
-/** Recompute aggregate metrics and score for one creator; advances early statuses. */
+/**
+ * Recompute metrics and both scores for one lead: the Software Opportunity Score first (the Quality Score's
+ * monetization factor reads its business evidence), then quality and the list-ordering prospect score.
+ * A researched lead whose opportunity score reaches the "needs research" threshold becomes qualified.
+ */
 export async function rescoreCreator(
   db: SupabaseClient,
   ownerId: string,
@@ -147,19 +152,31 @@ export async function rescoreCreator(
     .maybeSingle();
   const aiNiche: string | undefined = latest?.result?.niche?.value;
 
-  const breakdown = c.platform === "google_maps" ? scoreBusiness(c) : scoreCreator(
-    {
-      followers: c.followers,
-      following: c.following,
-      bio: c.bio,
-      niche: [c.niche, aiNiche].filter(Boolean).join(" · ") || null,
-      business_email: c.business_email,
-      external_url: c.external_url,
-      captions: p.map((x) => x.caption ?? "").filter(Boolean),
-      metrics,
-    },
-    { target_niches: settings.target_niches, min_followers: settings.min_followers, max_followers: settings.max_followers },
-  );
+  const scoring = resolveScoringConfig(settings.scoring_config);
+  const manual = await loadManualEvidence(db, creatorId);
+  const opportunity = await rescoreOpportunity(db, ownerId, creatorId, { config: scoring, manual });
+
+  const cfg = { target_niches: settings.target_niches, min_followers: settings.min_followers, max_followers: settings.max_followers, scoring };
+  const breakdown =
+    c.platform === "google_maps"
+      ? scoreBusiness({ ...c, manual }, cfg)
+      : scoreCreator(
+          {
+            followers: c.followers,
+            following: c.following,
+            bio: c.bio,
+            niche: [c.niche, aiNiche].filter(Boolean).join(" · ") || null,
+            display_name: c.display_name,
+            business_email: c.business_email,
+            phone: c.phone,
+            external_url: c.external_url,
+            captions: p.map((x) => x.caption ?? "").filter(Boolean),
+            metrics,
+            monetization: factorShare(opportunity, "business"),
+            manual,
+          },
+          cfg,
+        );
 
   const update: Partial<Creator> = {
     avg_views: metrics.avg_views,
@@ -171,15 +188,14 @@ export async function rescoreCreator(
     priority: breakdown.priority,
     score_breakdown: breakdown,
     scored_at: new Date().toISOString(),
+    prospect_score: prospectScore(opportunity.total, breakdown.total),
   };
   await db.from("creators").update(update).eq("id", creatorId).eq("owner_id", ownerId);
-  if (c.score !== breakdown.total) await recordScore(db, ownerId, creatorId, "quality", QUALITY_SCORE_VERSION, breakdown.total, breakdown);
-  // Keep the independent Software Opportunity Score (and the combined prospect score) in step.
-  await rescoreOpportunity(db, ownerId, creatorId);
+  if (c.score !== breakdown.total || c.score_breakdown?.version !== breakdown.version)
+    await recordScore(db, ownerId, creatorId, "quality", QUALITY_SCORE_VERSION, breakdown.total, breakdown);
 
-  // Researched leads that score medium/high become qualified (Phase 3 moves this to the opportunity score).
-  if (c.status === "research_pending" && breakdown.priority !== "low") await setStatus(db, ownerId, creatorId, "qualified", c.status);
-  return breakdown;
+  if (c.status === "research_pending" && opportunity.total >= scoring.thresholds.research) await setStatus(db, ownerId, creatorId, "qualified", c.status);
+  return { quality: breakdown, opportunity } satisfies { quality: typeof breakdown; opportunity: OpportunityBreakdown };
 }
 
 export async function setStatus(db: SupabaseClient, ownerId: string, creatorId: string, to: CreatorStatus, from?: CreatorStatus, body?: string) {

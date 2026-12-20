@@ -223,7 +223,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
           ))}
         </NativeSelect>
         <NativeSelect name="sort" defaultValue={f.sort ?? "score"}>
-          <option value="prospect">Sort: prospect (both scores)</option>
+          <option value="prospect">Sort: prospect (both scores, ordering only)</option>
           <option value="opportunity">Sort: software opportunity</option>
           <option value="score">Sort: creator quality</option>
           <option value="followers">Sort: followers</option>

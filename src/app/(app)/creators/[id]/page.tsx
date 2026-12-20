@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/action-form";
 import { AnalysisView } from "@/components/analysis-view";
 import { ConfidenceTag, OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
+import { EvidenceCard } from "@/components/evidence-card";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { NativeSelect } from "@/components/native-select";
 import { Empty, Stat } from "@/components/page-header";
@@ -26,13 +27,18 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
   const { data: c } = await supabase.from("creators").select("*").eq("id", id).maybeSingle<Creator>();
   if (!c) notFound();
 
-  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }, { data: webPages }, { data: adjustments }] = await Promise.all([
+  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }, { data: webPages }, { data: adjustments }, evidence] = await Promise.all([
     supabase.from("creator_posts").select("*").eq("creator_id", id).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
     supabase.from("analyses").select("*").eq("creator_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("messages").select("*").eq("creator_id", id).neq("state", "discarded").order("created_at", { ascending: false }),
     supabase.from("contact_events").select("*").eq("creator_id", id).order("occurred_at", { ascending: false }).limit(100),
     supabase.from("web_pages").select("url, final_url, status, title, error, fetched_at").eq("creator_id", id).order("fetched_at", { ascending: false }),
     supabase.from("score_adjustments").select("delta, reason, created_at").eq("creator_id", id).order("created_at", { ascending: false }),
+    supabase
+      .from("evidence")
+      .select("id, category, factor, signal, excerpt, url, evidence_date, created_by, created_at")
+      .eq("creator_id", id)
+      .order("created_at", { ascending: false }),
   ]);
   const dnc = c.status === "do_not_contact";
   const biz = c.platform === "google_maps";
@@ -140,32 +146,56 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
             pages={webPages ?? []}
             adjustments={adjustments ?? []}
           />
+          <EvidenceCard creatorId={c.id} rows={evidence.data ?? []} unavailable={!!evidence.error} />
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Creator quality {sb && <span className="text-muted-foreground">— {sb.total}/100</span>}</CardTitle>
-              <CardDescription>Deterministic scoring from collected data. Authenticity is heuristic indicators only, not verification.</CardDescription>
+              <CardTitle className="text-base">
+                {biz ? "Business quality" : "Creator quality"} {sb && <span className="text-muted-foreground">— {sb.total}/100</span>}
+              </CardTitle>
+              <CardDescription>
+                Is this a credible, reachable lead? Deterministic, from collected data and your evidence; weights are set in Settings.
+                {sb?.version !== 2 && sb ? " Scored with the old rules — use “Rescore all” in Discovery to update." : ""}
+                {!biz && " Red-flag patterns are signals only, not verification."}
+              </CardDescription>
             </CardHeader>
             <CardContent>
               {sb ? (
-                <ul className="space-y-3">
-                  {sb.components.map((x) => (
-                    <li key={x.key}>
-                      <div className="flex items-center justify-between gap-2 text-sm">
-                        <span className="font-medium">{x.label}</span>
-                        <span className="flex items-center gap-2">
-                          <ConfidenceTag c={x.confidence} />
-                          <span className="tabular-nums">
-                            {x.points}/{x.max}
+                <>
+                  <ul className="space-y-3">
+                    {sb.components.map((x) => (
+                      <li key={x.key} className={x.applicable === false ? "opacity-60" : undefined}>
+                        <div className="flex items-center justify-between gap-2 text-sm">
+                          <span className="font-medium">{x.label}</span>
+                          <span className="flex items-center gap-2">
+                            {x.applicable === false ? (
+                              <span className="text-xs text-muted-foreground">not applicable</span>
+                            ) : (
+                              <>
+                                <ConfidenceTag c={x.confidence} />
+                                <span className="tabular-nums">
+                                  {Math.round(x.points * 10) / 10}/{x.max}
+                                </span>
+                              </>
+                            )}
                           </span>
-                        </span>
-                      </div>
-                      <div className="mt-1 h-1.5 rounded-full bg-muted">
-                        <div className="h-1.5 rounded-full bg-primary" style={{ width: `${(x.points / x.max) * 100}%` }} />
-                      </div>
-                      <p className="mt-1 text-xs text-muted-foreground">{x.reason}</p>
-                    </li>
-                  ))}
-                </ul>
+                        </div>
+                        {x.applicable !== false && x.max > 0 && (
+                          <div className="mt-1 h-1.5 rounded-full bg-muted">
+                            <div className="h-1.5 rounded-full bg-primary" style={{ width: `${(x.points / x.max) * 100}%` }} />
+                          </div>
+                        )}
+                        <p className="mt-1 text-xs text-muted-foreground">{x.reason}</p>
+                      </li>
+                    ))}
+                  </ul>
+                  {sb.warnings.length > 0 && (
+                    <ul className="mt-3 list-disc space-y-0.5 pl-5 text-xs text-amber-700 dark:text-amber-400">
+                      {sb.warnings.map((w) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
               ) : (
                 <Empty>Not scored yet.</Empty>
               )}

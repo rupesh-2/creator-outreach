@@ -12,8 +12,10 @@ import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creato
 import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
 import { integrations } from "@/lib/env";
 import { AI_DISABLED_MESSAGE, SCRAPING_DISABLED_MESSAGE, modes } from "@/lib/modes";
-import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
+import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
+import { OPPORTUNITY_FACTORS, QUALITY_FACTORS, resolveScoringConfig } from "@/lib/scoring/config";
+import { MANUAL_QUALITY_FACTORS } from "@/lib/scoring/score";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireUser } from "@/lib/supabase/server";
 import { CREATOR_STATUSES, type Creator, type CreatorStatus, type MessageChannel } from "@/lib/types";
@@ -199,7 +201,7 @@ export const analyze = action(async ({ supabase, user }, fd) => {
 export const researchWebsite = action(async ({ supabase, user }, fd) => {
   const creatorId = s(fd, "creatorId");
   const r = await fetchCreatorWeb(supabase, user.id, creatorId, { force: fd.get("force") === "on" });
-  const b = await rescoreOpportunity(supabase, user.id, creatorId);
+  const { opportunity: b } = await rescoreCreator(supabase, user.id, creatorId);
   if (r.note) return `${r.note} Opportunity score: ${b.total}.`;
   return `Researched ${r.fetched} page(s) (${r.ok} readable${r.skipped ? `, ${r.skipped} recent ones reused` : ""}). Opportunity score: ${b.total}.`;
 });
@@ -218,8 +220,55 @@ export const adjustOpportunity = action(async ({ supabase, user }, fd) => {
   if (!reason) throw new Error("Add a reason — adjustments are kept as an audit trail.");
   const { error } = await supabase.from("score_adjustments").insert({ owner_id: user.id, creator_id: creatorId, delta, reason });
   if (error) throw error;
-  const b = await rescoreOpportunity(supabase, user.id, creatorId);
+  const { opportunity: b } = await rescoreCreator(supabase, user.id, creatorId);
   return `Adjusted by ${delta > 0 ? "+" : ""}${delta}. Opportunity score is now ${b.total}.`;
+});
+
+const EVIDENCE_FACTORS = new Set<string>([...OPPORTUNITY_FACTORS.map((f) => f.key), ...MANUAL_QUALITY_FACTORS]);
+
+/** Record something you saw or were told about a lead. Confirmed/observed evidence feeds the scores; hypotheses never do. */
+export const addEvidence = action(async ({ supabase, user }, fd) => {
+  const creatorId = s(fd, "creatorId");
+  const category = s(fd, "category");
+  const factor = s(fd, "factor");
+  const excerpt = s(fd, "excerpt");
+  const url = s(fd, "url");
+  const date = s(fd, "evidence_date");
+  if (!["confirmed", "observed", "hypothesis"].includes(category)) throw new Error("Choose confirmed, observed or hypothesis.");
+  if (factor && !EVIDENCE_FACTORS.has(factor)) throw new Error("Unknown score factor.");
+  if (category !== "hypothesis" && !factor) throw new Error("Choose which score factor this supports, or record it as a hypothesis.");
+  if (!excerpt) throw new Error("Describe what you saw or were told.");
+  if (excerpt.length > 2000) throw new Error("Keep evidence under 2,000 characters.");
+  if (url && !/^https?:\/\/\S+$/i.test(url)) throw new Error("The link must start with http:// or https://");
+  if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error("Use a YYYY-MM-DD date.");
+  const { data: c } = await supabase.from("creators").select("id").eq("id", creatorId).eq("owner_id", user.id).maybeSingle();
+  if (!c) throw new Error("Lead not found.");
+  const { error } = await supabase.from("evidence").insert({
+    owner_id: user.id,
+    creator_id: creatorId,
+    category,
+    source: "manual",
+    factor: factor || null,
+    signal: s(fd, "signal") || null,
+    excerpt,
+    url: url || null,
+    evidence_date: date || null,
+    confidence: category === "confirmed" ? "high" : category === "observed" ? "medium" : "low",
+    created_by: "user",
+  });
+  if (error) throw error;
+  const { opportunity, quality } = await rescoreCreator(supabase, user.id, creatorId);
+  return category === "hypothesis"
+    ? "Hypothesis saved. It's shown with the scores but earns no points."
+    : `Evidence saved. Opportunity ${opportunity.total}, quality ${quality.total}.`;
+});
+
+export const deleteEvidence = action(async ({ supabase, user }, fd) => {
+  const creatorId = s(fd, "creatorId");
+  const { error } = await supabase.from("evidence").delete().eq("id", s(fd, "id")).eq("creator_id", creatorId).eq("owner_id", user.id).eq("created_by", "user");
+  if (error) throw error;
+  const { opportunity, quality } = await rescoreCreator(supabase, user.id, creatorId);
+  return `Evidence removed. Opportunity ${opportunity.total}, quality ${quality.total}.`;
 });
 
 export const bulkAnalyze = action(async ({ supabase, user }, fd) => {
@@ -429,6 +478,36 @@ export const saveSettings = action(async ({ supabase, user }, fd) => {
   }
   if (error) throw error;
   return "Settings saved. Use “Rescore all” to apply new niche/follower settings to existing creators.";
+});
+
+/** Scoring weights and opportunity thresholds. Saved as given (validated); rescoring applies them to existing leads. */
+export const saveScoringConfig = action(async ({ supabase, user }, fd) => {
+  await getSettings(supabase, user.id);
+  if (fd.get("reset") === "on") {
+    const { error } = await supabase.from("settings").update({ scoring_config: {} }).eq("owner_id", user.id);
+    if (error) throw error;
+    return "Scoring reset to the default weights. Use “Rescore all” in Discovery to apply.";
+  }
+  const int = (k: string) => {
+    const v = Number(s(fd, k));
+    if (!Number.isInteger(v) || v < 0 || v > 100) throw new Error(`“${k.split(".").pop()}” must be a whole number from 0 to 100.`);
+    return v;
+  };
+  const raw = {
+    quality: Object.fromEntries(QUALITY_FACTORS.map((f) => [f.key, int(`quality.${f.key}`)])),
+    opportunity: Object.fromEntries(OPPORTUNITY_FACTORS.map((f) => [f.key, int(`opportunity.${f.key}`)])),
+    thresholds: { high: int("thresholds.high"), promising: int("thresholds.promising"), research: int("thresholds.research") },
+  };
+  if (!(raw.thresholds.high >= raw.thresholds.promising && raw.thresholds.promising >= raw.thresholds.research))
+    throw new Error("Thresholds must be in order: high ≥ promising ≥ needs research.");
+  if (!Object.values(raw.quality).some(Boolean) || !Object.values(raw.opportunity).some(Boolean)) throw new Error("Each score needs at least one factor with a weight.");
+  const config = resolveScoringConfig(raw);
+  const { error } = await supabase.from("settings").update({ scoring_config: config }).eq("owner_id", user.id);
+  if (error) {
+    if (/scoring_config/.test(error.message)) throw new Error("Run supabase/migrations/0008_scoring_config.sql first.");
+    throw error;
+  }
+  return "Scoring weights saved. Use “Rescore all” in Discovery to apply them to existing leads.";
 });
 
 export const snoozeFollowUp = action(async ({ supabase, user }, fd) => {
