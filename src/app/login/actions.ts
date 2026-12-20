@@ -3,6 +3,7 @@
 import { redirect } from "next/navigation";
 import type { ActionResult } from "@/lib/action-result";
 import { env } from "@/lib/env";
+import { isEmailAllowed } from "@/lib/modes";
 import { createClient } from "@/lib/supabase/server";
 
 export async function signIn(_prev: ActionResult | null, fd: FormData): Promise<ActionResult> {
@@ -10,6 +11,8 @@ export async function signIn(_prev: ActionResult | null, fd: FormData): Promise<
   const email = String(fd.get("email") ?? "");
   const password = String(fd.get("password") ?? "");
   const mode = String(fd.get("mode") ?? "signin");
+  // Invite-only (ALLOWED_EMAILS): other accounts could otherwise queue jobs that spend this workspace's API keys.
+  if (!isEmailAllowed(email)) return { ok: false, message: "This workspace is invite-only. That email isn't on the list." };
   const { error } =
     mode === "signup" ? await supabase.auth.signUp({ email, password }) : await supabase.auth.signInWithPassword({ email, password });
   if (error) return { ok: false, message: error.message };

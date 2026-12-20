@@ -1,4 +1,4 @@
-import { CheckCircle2, XCircle } from "lucide-react";
+import { CheckCircle2, MinusCircle, XCircle } from "lucide-react";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { NativeSelect } from "@/components/native-select";
@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { integrations } from "@/lib/env";
 import { dateTime } from "@/lib/format";
-import { configuredEndpoints } from "@/lib/llm/providers/compatible";
+import { allowedEndpoints } from "@/lib/llm/providers/compatible";
+import { allowedEmails, llmProviderAllowed, modes } from "@/lib/modes";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
 import { addDncEntry, processQueue, saveSettings } from "../actions";
@@ -22,7 +23,11 @@ export default async function SettingsPage() {
     supabase.from("do_not_contact").select("*").order("created_at", { ascending: false }).limit(200),
   ]);
   const i = integrations();
-  const freeModels = configuredEndpoints().map(({ label, model }) => ({ label, model }));
+  const m = modes();
+  const invite = allowedEmails();
+  // "off" = key present but switched off by the operating modes, so it can't spend anything.
+  const llm = (id: string, configured: boolean): Status => (!configured ? "missing" : llmProviderAllowed(id, m) ? "on" : "off");
+  const freeModels = allowedEndpoints().map(({ label, model }) => ({ label, model }));
   const freeCount = freeModels.length;
 
   return (
@@ -77,17 +82,17 @@ export default async function SettingsPage() {
               </F>
               <F label="LLM provider">
                 <NativeSelect name="llm_provider" defaultValue={s.llm_provider}>
-                  <option value="free">Auto — every configured provider, in order {freeCount ? `(${freeCount} configured)` : "(no keys yet)"}</option>
-                  <option value="deepseek">DeepSeek (paid) {i.deepseek ? "" : "(key missing)"}</option>
-                  <option value="cerebras">Cerebras (free) {i.cerebras ? "" : "(key missing)"}</option>
-                  <option value="groq">Groq (free) {i.groq ? "" : "(key missing)"}</option>
-                  <option value="gemini">Gemini (free) {i.gemini ? "" : "(key missing)"}</option>
-                  <option value="mistral">Mistral (free) {i.mistral ? "" : "(key missing)"}</option>
-                  <option value="nvidia">NVIDIA (free) {i.nvidia ? "" : "(key missing)"}</option>
-                  <option value="openrouter">OpenRouter (free) {i.openrouter ? "" : "(key missing)"}</option>
-                  <option value="custom">Custom OpenAI-compatible {i.custom ? "" : "(not configured)"}</option>
-                  <option value="anthropic">Anthropic {i.anthropic ? "" : "(key missing)"}</option>
-                  <option value="openai">OpenAI {i.openai ? "" : "(key missing)"}</option>
+                  <option value="free">Auto — every allowed provider, in order {freeCount ? `(${freeCount} configured)` : "(no keys yet)"}</option>
+                  <option value="deepseek">DeepSeek (paid) {optionNote(llm("deepseek", i.deepseek))}</option>
+                  <option value="cerebras">Cerebras (free) {optionNote(llm("cerebras", i.cerebras))}</option>
+                  <option value="groq">Groq (free) {optionNote(llm("groq", i.groq))}</option>
+                  <option value="gemini">Gemini (free) {optionNote(llm("gemini", i.gemini))}</option>
+                  <option value="mistral">Mistral (free) {optionNote(llm("mistral", i.mistral))}</option>
+                  <option value="nvidia">NVIDIA (free) {optionNote(llm("nvidia", i.nvidia))}</option>
+                  <option value="openrouter">OpenRouter (free) {optionNote(llm("openrouter", i.openrouter))}</option>
+                  <option value="custom">Custom OpenAI-compatible {optionNote(llm("custom", i.custom))}</option>
+                  <option value="anthropic">Anthropic {optionNote(llm("anthropic", i.anthropic))}</option>
+                  <option value="openai">OpenAI {optionNote(llm("openai", i.openai))}</option>
                 </NativeSelect>
               </F>
               <p className="text-xs text-muted-foreground sm:col-span-2">
@@ -149,6 +154,37 @@ export default async function SettingsPage() {
         <div className="space-y-6">
           <Card>
             <CardHeader>
+              <CardTitle className="text-base">Operating mode</CardTitle>
+              <CardDescription>Set with environment variables. The defaults cost nothing.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
+                <dt className="text-muted-foreground">AI</dt>
+                <dd>
+                  {m.ai === "disabled" ? "Off" : m.ai === "free" ? "Free providers only" : "Paid providers allowed"} <code className="text-[11px] text-muted-foreground">AI_MODE</code>
+                </dd>
+                <dt className="text-muted-foreground">Collection</dt>
+                <dd>
+                  {m.scraping === "manual" ? "Manual + CSV" : "Apify (free credit)"} <code className="text-[11px] text-muted-foreground">SCRAPING_MODE</code>
+                </dd>
+                <dt className="text-muted-foreground">Email</dt>
+                <dd>
+                  {m.email === "manual" ? "You send it (copy / mail app)" : "Sent by Resend"} <code className="text-[11px] text-muted-foreground">EMAIL_MODE</code>
+                </dd>
+                <dt className="text-muted-foreground">Paid services</dt>
+                <dd>
+                  {m.paid ? "Allowed" : "Blocked"} <code className="text-[11px] text-muted-foreground">PAID_INTEGRATIONS_ENABLED</code>
+                </dd>
+                <dt className="text-muted-foreground">Access</dt>
+                <dd className={invite.length ? "" : "text-amber-700 dark:text-amber-400"}>
+                  {invite.length ? `Invite-only (${invite.length})` : "Anyone can sign up — set ALLOWED_EMAILS"}
+                </dd>
+              </dl>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
               <CardTitle className="text-base">Integrations</CardTitle>
               <CardDescription>Keys live in server-side environment variables only.</CardDescription>
             </CardHeader>
@@ -156,23 +192,31 @@ export default async function SettingsPage() {
               <ul className="space-y-2 text-sm">
                 {(
                   [
-                    ["Anthropic", i.anthropic, "ANTHROPIC_API_KEY"],
-                    ["OpenAI", i.openai, "OPENAI_API_KEY"],
-                    ["DeepSeek (paid)", i.deepseek, "DEEPSEEK_API_KEY"],
-                    ["Cerebras (free)", i.cerebras, "CEREBRAS_API_KEY"],
-                    ["Groq (free)", i.groq, "GROQ_API_KEY"],
-                    ["Gemini (free)", i.gemini, "GEMINI_API_KEY"],
-                    ["Mistral (free)", i.mistral, "MISTRAL_API_KEY"],
-                    ["NVIDIA (free)", i.nvidia, "NVIDIA_API_KEY"],
-                    ["OpenRouter (free)", i.openrouter, "OPENROUTER_API_KEY"],
-                    ["Apify", i.apify, "APIFY_TOKEN"],
-                    ["Resend (email)", i.resend, "RESEND_API_KEY + EMAIL_FROM"],
-                  ] as const
-                ).map(([name, ok, v]) => (
+                    ["Anthropic (paid)", llm("anthropic", i.anthropic), "ANTHROPIC_API_KEY"],
+                    ["OpenAI (paid)", llm("openai", i.openai), "OPENAI_API_KEY"],
+                    ["DeepSeek (paid)", llm("deepseek", i.deepseek), "DEEPSEEK_API_KEY"],
+                    ["Cerebras (free)", llm("cerebras", i.cerebras), "CEREBRAS_API_KEY"],
+                    ["Groq (free)", llm("groq", i.groq), "GROQ_API_KEY"],
+                    ["Gemini (free, trains on prompts)", llm("gemini", i.gemini), "GEMINI_API_KEY"],
+                    ["Mistral (free, trains on prompts)", llm("mistral", i.mistral), "MISTRAL_API_KEY"],
+                    ["NVIDIA (free)", llm("nvidia", i.nvidia), "NVIDIA_API_KEY"],
+                    ["OpenRouter (free)", llm("openrouter", i.openrouter), "OPENROUTER_API_KEY"],
+                    ["Custom / local model", llm("custom", i.custom), "LLM_BASE_URL + LLM_API_KEY + LLM_MODEL"],
+                    ["Apify ($5 free credit)", i.apify ? "on" : i.apifyKey ? "off" : "missing", "APIFY_TOKEN"],
+                    ["Resend (100 emails/day free)", i.resend ? "on" : i.resendKey ? "off" : "missing", "RESEND_API_KEY + EMAIL_FROM"],
+                  ] as [string, Status, string][]
+                ).map(([name, st, v]) => (
                   <li key={name} className="flex items-center gap-2">
-                    {ok ? <CheckCircle2 className="size-4 text-emerald-600" /> : <XCircle className="size-4 text-muted-foreground" />}
+                    {st === "on" ? (
+                      <CheckCircle2 className="size-4 text-emerald-600" />
+                    ) : st === "off" ? (
+                      <MinusCircle className="size-4 text-amber-600" />
+                    ) : (
+                      <XCircle className="size-4 text-muted-foreground" />
+                    )}
                     <span className="flex-1">{name}</span>
-                    {!ok && <code className="text-[11px] text-muted-foreground">{v}</code>}
+                    {st === "off" && <span className="text-[11px] text-muted-foreground">key set · switched off</span>}
+                    {st === "missing" && <code className="text-[11px] text-muted-foreground">{v}</code>}
                   </li>
                 ))}
               </ul>
@@ -245,3 +289,6 @@ function F({ label, children }: { label: string; children: React.ReactNode }) {
     </div>
   );
 }
+
+type Status = "on" | "off" | "missing";
+const optionNote = (st: Status) => (st === "on" ? "" : st === "off" ? "(switched off)" : "(key missing)");

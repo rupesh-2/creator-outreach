@@ -1,6 +1,7 @@
 import OpenAI from "openai";
 import { LlmError, LlmRateLimited, type LlmProvider, type LlmRequest, type LlmResponse } from "../types";
 import { truncate } from "../../text";
+import { llmProviderAllowed, modes } from "../../modes";
 
 /**
  * Free-tier LLM providers that speak the OpenAI Chat Completions API.
@@ -69,6 +70,15 @@ export function configuredEndpoints(env: Record<string, string | undefined> = pr
   if (env.LLM_API_KEY && env.LLM_BASE_URL && env.LLM_MODEL)
     list.push({ id: "custom", label: "Custom", baseURL: env.LLM_BASE_URL, apiKey: env.LLM_API_KEY, model: env.LLM_MODEL });
   return only ? list.filter((e) => e.id === only) : list;
+}
+
+/**
+ * configuredEndpoints() filtered by the operating modes: paid providers (DeepSeek, OpenAI) only when AI_MODE=paid
+ * with PAID_INTEGRATIONS_ENABLED=true, and free tiers that train on prompts (Gemini, Mistral) only when allowed.
+ */
+export function allowedEndpoints(env: Record<string, string | undefined> = process.env, only?: Endpoint["id"]): Endpoint[] {
+  const m = modes(env);
+  return configuredEndpoints(env, only).filter((e) => llmProviderAllowed(e.id, m));
 }
 
 // Process-local memory so a rate-limited or JSON-schema-incapable endpoint is skipped quickly on later calls.

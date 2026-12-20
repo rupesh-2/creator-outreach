@@ -353,8 +353,11 @@ function ApifyMissing() {
   return (
     <Card className="mb-3 border-amber-300 bg-amber-50 dark:bg-amber-950/30">
       <CardHeader>
-        <CardTitle className="text-sm">Apify isn&apos;t configured</CardTitle>
-        <CardDescription>Set APIFY_TOKEN in your environment to enable collection. CSV and manual import work without it.</CardDescription>
+        <CardTitle className="text-sm">Automated collection is off</CardTitle>
+        <CardDescription>
+          Add profiles by hand or import a CSV. To use Apify&apos;s free monthly credit instead, set APIFY_TOKEN and SCRAPING_MODE=apify. Check that
+          the actor&apos;s collection method is permitted for your use first.
+        </CardDescription>
       </CardHeader>
     </Card>
   );

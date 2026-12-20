@@ -10,6 +10,7 @@ import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity"
 import { getSettings } from "@/lib/services/settings";
 import type { Platform } from "@/lib/types";
 import { truncate } from "@/lib/text";
+import { AI_DISABLED_MESSAGE, EMAIL_MANUAL_MESSAGE, SCRAPING_DISABLED_MESSAGE, allowedEmails, isEmailAllowed, modes } from "@/lib/modes";
 
 export type JobType = "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web";
 
@@ -60,9 +61,15 @@ async function runApify(db: SupabaseClient, job: Job, actor: string, input: unkn
   throw new Error(`Apify run ${p.runId} ended with status ${run.status}`);
 }
 
+/** A job that can't succeed under the current configuration: fail it now instead of retrying. */
+const final = (message: string) => Object.assign(new Error(message), { retryable: false });
+
 async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
   const owner = job.owner_id;
   const p = job.payload;
+  const mode = modes();
+  if ((job.type === "apify_profiles" || job.type === "apify_hashtag") && mode.scraping !== "apify") throw final(SCRAPING_DISABLED_MESSAGE);
+  if ((job.type === "analyze" || job.type === "outreach") && mode.ai === "disabled") throw final(AI_DISABLED_MESSAGE);
   switch (job.type) {
     case "apify_profiles": {
       const settings = await getSettings(db, owner);
@@ -73,7 +80,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
       const creators = normalizeApifyItems(platform, items as Record<string, unknown>[]);
       const summary = await upsertCreators(db, owner, creators, "apify", `apify:${p.runId}`);
       let skippedRegion = 0;
-      if (p.autoAnalyze) {
+      if (p.autoAnalyze && mode.ai !== "disabled") {
         // Only spend LLM quota on creators in the target countries (Settings → Target countries).
         const targets = settings.target_countries ?? [];
         const { data: rows } = await db.from("creators").select("id, country, language").in("id", summary.ids);
@@ -118,6 +125,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
       return { ...web, opportunity: opp.total, priority: opp.priority };
     }
     case "send_email": {
+      if (mode.email !== "resend") return { skipped: EMAIL_MANUAL_MESSAGE };
       const messageId = String(p.messageId);
       const { data: m } = await db.from("messages").select("state").eq("id", messageId).eq("owner_id", owner).maybeSingle();
       // Discarded, edited back to draft, or already sent by hand: nothing to do.
@@ -158,6 +166,7 @@ const DRAFTABLE: string[] = ["discovered", "analyzed", "qualified"];
  * Returns why it did or didn't queue, for the job result.
  */
 export async function maybeQueueDraft(db: SupabaseClient, owner: string, creatorId: string, parentId?: string): Promise<string> {
+  if (modes().ai === "disabled") return "AI disabled";
   const settings = await getSettings(db, owner);
   if (!settings.auto_draft) return "off";
   const { data: c } = await db.from("creators").select("score, status, country, language").eq("id", creatorId).eq("owner_id", owner).maybeSingle();
@@ -226,6 +235,16 @@ export async function runJobs(
 ) {
   const deadline = Date.now() + (opts.budgetMs ?? 240_000);
   await reclaimStaleJobs(db, opts.ownerId);
+  // Invite-only: jobs inserted by an account outside ALLOWED_EMAILS (e.g. via the public API) never spend keys.
+  const ownerOk = new Map<string, boolean>();
+  const isAllowedOwner = async (ownerId: string) => {
+    if (!allowedEmails().length) return true;
+    if (!ownerOk.has(ownerId)) {
+      const { data } = await db.auth.admin.getUserById(ownerId);
+      ownerOk.set(ownerId, isEmailAllowed(data?.user?.email));
+    }
+    return ownerOk.get(ownerId)!;
+  };
   let processed = 0;
   let failed = 0;
   let waiting = 0;
@@ -247,6 +266,7 @@ export async function runJobs(
     await Promise.all(
       (jobs as Job[]).map(async (job) => {
         try {
+          if (!(await isAllowedOwner(job.owner_id))) throw final("Account is not on the invite list (ALLOWED_EMAILS).");
           const out = await handle(db, job);
           if (out instanceof Reschedule) {
             await db

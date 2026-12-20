@@ -1,4 +1,5 @@
 import "server-only";
+import { modes } from "@/lib/modes";
 
 function req(name: string): string {
   const v = process.env[name];
@@ -31,6 +32,10 @@ export const integrations = () => ({
   mistral: !!process.env.MISTRAL_API_KEY,
   nvidia: !!process.env.NVIDIA_API_KEY,
   custom: !!(process.env.LLM_API_KEY && process.env.LLM_BASE_URL && process.env.LLM_MODEL),
-  apify: !!process.env.APIFY_TOKEN,
-  resend: !!process.env.RESEND_API_KEY && !!process.env.EMAIL_FROM,
+  /** Configured *and* switched on (SCRAPING_MODE=apify). */
+  apify: !!process.env.APIFY_TOKEN && modes().scraping === "apify",
+  apifyKey: !!process.env.APIFY_TOKEN,
+  /** Configured *and* switched on (EMAIL_MODE=resend). Otherwise email is copy / mailto + mark sent. */
+  resend: !!process.env.RESEND_API_KEY && !!process.env.EMAIL_FROM && modes().email === "resend",
+  resendKey: !!process.env.RESEND_API_KEY && !!process.env.EMAIL_FROM,
 });

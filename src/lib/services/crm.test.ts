@@ -27,3 +27,20 @@ describe("email signature", () => {
     expect(withSignature(`Hi\n\n${sig}`, sig)).toBe(`Hi\n\n${sig}`);
   });
 });
+
+import { mailtoHref, manualEmailText } from "./crm";
+
+describe("manual email", () => {
+  it("adds the signature and a reply-to-unsubscribe line", () => {
+    const t = manualEmailText("Hi Mia,\n\nQuick question.", "Rupesh");
+    expect(t.startsWith("Hi Mia,\n\nQuick question.\n\nRupesh\n\n—\n")).toBe(true);
+    expect(t).toMatch(/reply "unsubscribe"/);
+  });
+  it("builds a mailto link with encoded subject and CRLF body", () => {
+    const href = mailtoHref("mia@studio.com", "Bookings & clients", "Hi Mia,\nThanks");
+    expect(href).toBe("mailto:mia@studio.com?subject=Bookings%20%26%20clients&body=Hi%20Mia%2C%0D%0AThanks");
+  });
+  it("omits an empty subject", () => {
+    expect(mailtoHref("a@b.co", null, "x")).toBe("mailto:a@b.co?body=x");
+  });
+});

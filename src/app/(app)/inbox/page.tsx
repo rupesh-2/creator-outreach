@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Textarea } from "@/components/ui/textarea";
 import { integrations } from "@/lib/env";
 import { dateTime } from "@/lib/format";
+import { mailtoHref, manualEmailText } from "@/lib/services/crm";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
 import type { Creator, Message } from "@/lib/types";
@@ -44,7 +45,11 @@ export default async function InboxPage() {
     <>
       <PageHeader
         title="Outreach Inbox"
-        description="Approved messages waiting to be sent. Approved emails go out automatically about 30 seconds after approval. DMs are sent by you on the platform, then marked sent here."
+        description={
+          canEmail
+            ? "Approved messages waiting to be sent. Approved emails go out automatically about 30 seconds after approval. DMs are sent by you on the platform, then marked sent here."
+            : "Approved messages waiting to be sent. You send everything yourself: open an email in your mail app (or copy it), send DMs on the platform, then mark each one sent here."
+        }
       />
       <h2 className="mb-3 text-sm font-semibold">Ready to send ({queue.length})</h2>
       {queue.length ? (
@@ -52,6 +57,8 @@ export default async function InboxPage() {
           {queue.map((m) => {
             const c = m.creators;
             const isEmail = m.channel === "email";
+            // Manual email: what you send is body + signature + an opt-out line, exactly as copied or opened.
+            const manualText = isEmail && !canEmail ? manualEmailText(m.body, signature) : null;
             return (
               <Card key={m.id}>
                 <CardHeader>
@@ -77,7 +84,12 @@ export default async function InboxPage() {
                     )}
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
-                    <CopyButton text={m.body} />
+                    <CopyButton text={manualText ?? m.body} />
+                    {manualText && c.business_email && (
+                      <a href={mailtoHref(c.business_email, m.subject, manualText)} className="inline-flex items-center gap-1 text-sm underline">
+                        <Mail className="size-3" /> Open in mail app
+                      </a>
+                    )}
                     {!isEmail && (
                       <a href={c.profile_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm underline">
                         Open profile <ExternalLink className="size-3" />
@@ -103,7 +115,7 @@ export default async function InboxPage() {
                       <summary className="cursor-pointer font-medium">I sent it — mark as sent</summary>
                       <ActionForm action={markSent} className="mt-2 space-y-2">
                         <input type="hidden" name="messageId" value={m.id} />
-                        <Textarea name="sentBody" rows={4} defaultValue={m.body} aria-label="Exactly what you sent" />
+                        <Textarea name="sentBody" rows={4} defaultValue={manualText ?? m.body} aria-label="Exactly what you sent" />
                         <p className="text-xs text-muted-foreground">Edit to match exactly what you sent, so the record stays accurate.</p>
                         <SubmitButton size="sm">Mark sent</SubmitButton>
                       </ActionForm>

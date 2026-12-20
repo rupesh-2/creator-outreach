@@ -11,6 +11,7 @@ import { analyzeCreator, generateOutreach } from "@/lib/services/ai";
 import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creators";
 import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
 import { integrations } from "@/lib/env";
+import { AI_DISABLED_MESSAGE, SCRAPING_DISABLED_MESSAGE, modes } from "@/lib/modes";
 import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -93,6 +94,7 @@ export const addCreatorManual = action(async ({ supabase, user }, fd) => {
 });
 
 export const queueApifyProfiles = action(async ({ supabase, user }, fd) => {
+  if (modes().scraping !== "apify") throw new OutreachBlocked(SCRAPING_DISABLED_MESSAGE);
   const platform = parsePlatform(s(fd, "platform"));
   const handles = [...new Set(s(fd, "handles").split(/[\s,]+/).map(cleanHandle).filter(Boolean))];
   if (!platform || !handles.length) throw new Error("Choose a platform and enter at least one handle.");
@@ -102,6 +104,7 @@ export const queueApifyProfiles = action(async ({ supabase, user }, fd) => {
 });
 
 export const queueApifyHashtag = action(async ({ supabase, user }, fd) => {
+  if (modes().scraping !== "apify") throw new OutreachBlocked(SCRAPING_DISABLED_MESSAGE);
   const platform = parsePlatform(s(fd, "platform"));
   const hashtags = s(fd, "hashtags").split(/[\s,]+/).filter(Boolean);
   const actor = s(fd, "actor");
@@ -198,6 +201,7 @@ export const bulkAnalyze = action(async ({ supabase, user }, fd) => {
   const ids = fd.getAll("ids").map(String).filter(Boolean);
   if (!ids.length) throw new Error("Select at least one creator.");
   if (s(fd, "do") === "research") return queueResearch(supabase, user.id, ids);
+  if (modes().ai === "disabled") throw new OutreachBlocked(AI_DISABLED_MESSAGE);
   for (const id of ids) await enqueue(supabase, user.id, "analyze", { creatorId: id });
   return `Queued ${ids.length} analysis job(s).`;
 });
@@ -222,7 +226,8 @@ export const approve = action(async ({ supabase, user }, fd) => {
   if (!body) throw new Error("Message body is empty.");
   const messageId = s(fd, "messageId");
   const m = await approveMessage(supabase, user.id, messageId, body, s(fd, "subject") || null);
-  if (m.channel !== "email" || !m.hasEmail || !integrations().resend) return "Approved.";
+  if (m.channel !== "email" || !m.hasEmail) return "Approved.";
+  if (!integrations().resend) return "Approved. Open it from the Outreach Inbox to send it from your own email, then mark it sent.";
 
   // Auto-send: queue it with a short window to discard, then run the queue after responding so it goes out
   // without any page open. In production the cron also picks up anything left over.

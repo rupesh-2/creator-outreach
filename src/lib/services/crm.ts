@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
 import { env } from "@/lib/env";
+import { EMAIL_MANUAL_MESSAGE, modes } from "@/lib/modes";
 import { unsubscribeUrl } from "@/lib/outreach/unsubscribe";
 import type { Creator, CreatorStatus, Message } from "@/lib/types";
 import { advanceStatus, setStatus } from "./creators";
@@ -80,6 +81,21 @@ export function withSignature(body: string, signature: string | null | undefined
 
 export const addressOf = (from: string) => from.match(/<([^>]+)>/)?.[1] ?? from.trim();
 
+/** Opt-out line for emails without a working unsubscribe link (manual sends, or a local APP_URL). */
+export const REPLY_TO_UNSUBSCRIBE = `If you'd rather not hear from me again, just reply "unsubscribe" and I won't email you again.`;
+
+/** The exact text of a manually sent email: body, signature, opt-out line. Used for copy and mailto. */
+export function manualEmailText(body: string, signature: string | null | undefined): string {
+  return `${withSignature(body, signature)}\n\n—\n${REPLY_TO_UNSUBSCRIBE}`;
+}
+
+/** mailto: link that opens the user's own mail app with the email filled in (RFC 6068: %20 for spaces, CRLF line breaks). */
+export function mailtoHref(to: string, subject: string | null | undefined, text: string): string {
+  const enc = (v: string) => encodeURIComponent(v.replace(/\r?\n/g, "\r\n"));
+  const params = [subject ? `subject=${enc(subject)}` : null, `body=${enc(text)}`].filter(Boolean).join("&");
+  return `mailto:${encodeURIComponent(to).replace(/%40/g, "@")}?${params}`;
+}
+
 async function recordSent(db: SupabaseClient, ownerId: string, m: Message, c: Creator, sentBody: string, providerId?: string) {
   const now = new Date();
   await db
@@ -121,6 +137,7 @@ export async function markSentManually(db: SupabaseClient, ownerId: string, mess
 
 export async function sendApprovedEmail(db: SupabaseClient, ownerId: string, messageId: string) {
   const { m, c } = await loadMessage(db, ownerId, messageId);
+  if (modes().email !== "resend") throw new OutreachBlocked(EMAIL_MANUAL_MESSAGE);
   if (m.channel !== "email") throw new Error("Not an email message");
   if (m.state !== "approved") throw new OutreachBlocked("Approve the email before sending.");
   if (!c.business_email) throw new OutreachBlocked("No public business email for this creator.");
@@ -148,7 +165,7 @@ export async function sendApprovedEmail(db: SupabaseClient, ownerId: string, mes
   const body = withSignature(m.body, settings.email_signature);
   const text = unsub
     ? `${body}\n\n—\nIf you'd rather not hear from me again, click here and I won't email you again: ${unsub}`
-    : `${body}\n\n—\nIf you'd rather not hear from me again, just reply "unsubscribe" and I won't email you again.`;
+    : `${body}\n\n—\n${REPLY_TO_UNSUBSCRIBE}`;
   let subject = m.subject ?? "Hello";
   if (m.kind === "follow_up" && !m.subject) {
     const { data: first } = await db
@@ -163,18 +180,39 @@ export async function sendApprovedEmail(db: SupabaseClient, ownerId: string, mes
     subject = first?.subject ? `Re: ${first.subject}` : "Following up";
   }
 
+  // Claim the message so a "Send now" click and the queued auto-send can't both send it. sent_at doubles as the
+  // claim marker; a claim older than 10 minutes (a send that crashed mid-way) can be taken over.
+  const staleClaim = new Date(Date.now() - 10 * 60_000).toISOString();
+  const { data: claimed, error: claimError } = await db
+    .from("messages")
+    .update({ sent_at: new Date().toISOString() })
+    .eq("id", m.id)
+    .eq("owner_id", ownerId)
+    .eq("state", "approved")
+    .or(`sent_at.is.null,sent_at.lt."${staleClaim}"`)
+    .select("id");
+  if (claimError) throw claimError;
+  if (!claimed?.length) throw new OutreachBlocked("This email is already being sent.");
+
   const resend = new Resend(key);
-  const { data, error } = await resend.emails.send({
-    from,
-    to: c.business_email,
-    subject,
-    text,
-    replyTo,
-    headers: unsub
-      ? { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
-      : { "List-Unsubscribe": `<mailto:${replyTo}?subject=unsubscribe>` },
-  });
-  if (error) throw new Error(`Email send failed: ${error.message}`);
+  const { data, error } = await resend.emails.send(
+    {
+      from,
+      to: c.business_email,
+      subject,
+      text,
+      replyTo,
+      headers: unsub
+        ? { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" }
+        : { "List-Unsubscribe": `<mailto:${replyTo}?subject=unsubscribe>` },
+    },
+    // Resend drops a repeat of the same key (24h), so a retry after a lost response can't send twice.
+    { idempotencyKey: `message-${m.id}` },
+  );
+  if (error) {
+    await db.from("messages").update({ sent_at: null }).eq("id", m.id).eq("owner_id", ownerId).eq("state", "approved");
+    throw new Error(`Email send failed: ${error.message}`);
+  }
   await recordSent(db, ownerId, m, c, text, data?.id);
 }
 

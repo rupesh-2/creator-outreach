@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { env } from "@/lib/env";
+import { isEmailAllowed } from "@/lib/modes";
 
 /** Per-request client bound to the signed-in user's session (RLS applies). */
 export async function createClient() {
@@ -30,5 +31,11 @@ export async function requireUser() {
   const supabase = await createClient();
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) redirect("/login");
+  // Invite-only: a session for an email outside ALLOWED_EMAILS gets no access (it may have been created
+  // directly through Supabase Auth, bypassing the sign-up form).
+  if (!isEmailAllowed(data.user.email)) {
+    await supabase.auth.signOut().catch(() => undefined);
+    redirect("/login");
+  }
   return { supabase, user: data.user };
 }

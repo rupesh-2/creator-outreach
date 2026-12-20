@@ -15,12 +15,27 @@ Architecture, schema, integrations, milestones and costs: [`docs/PLAN.md`](docs/
 
 Import the repo and add the same env vars, setting `APP_URL` to your production URL. `vercel.json` runs the job queue once a day, which is the Hobby plan limit. On Pro, change the schedule to `*/5 * * * *`. Either way, the "Process queue now" buttons run it on demand.
 
+## Operating modes (zero-cost by default)
+
+The app runs at $0 out of the box. Everything that can cost money or touch third-party terms is opt-in through environment variables (see `.env.example`, and Settings → Operating mode for the live state):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AI_MODE` | `disabled` | `free` uses only free providers (Groq, Cerebras, NVIDIA, OpenRouter `:free`, custom/local). `paid` also allows Anthropic, OpenAI, DeepSeek, but only with `PAID_INTEGRATIONS_ENABLED=true`. Free mode makes one attempt per request (falling back across providers) and never retries a failed job. |
+| `SCRAPING_MODE` | `manual` | `apify` enables Apify collection (free plan = $5/month credit, hard stop). |
+| `EMAIL_MODE` | `manual` | Approved emails are opened in your mail app or copied, then marked sent. `resend` sends through Resend (free: 100/day, 3,000/month). |
+| `PAID_INTEGRATIONS_ENABLED` | `false` | Master switch for anything billed per use. |
+| `AI_ALLOW_TRAINING_PROVIDERS` | `false` | Gemini and Mistral free tiers may train on prompts, which contain prospect data. |
+| `ALLOWED_EMAILS` | empty | Invite-only sign-in. Enforced on sign-up, on every page/action, on CSV export, and in the job runner. Also disable new sign-ups in Supabase Auth settings. |
+
+Hosting notes: Supabase Free pauses a project after about a week of low activity (resume it from the dashboard). Vercel Hobby is free but its terms limit it to personal, non-commercial use, and cron runs at most once a day.
+
 ## Daily workflow
 
 1. **Discovery**: import a CSV, add creators by hand, or queue Apify collection (by handle, or by hashtag discovery). Each creator is scored 0–100 on import.
 2. **AI Analysis**: queue analysis for medium/high scorers. Analysis can move a creator to *Qualified* (its niche signal feeds the score).
 3. **Message Generator**: generate the Instagram DM, TikTok message, email, follow-up, and the "why this creator" explanation. Fix anything flagged, then approve.
-4. **Outreach Inbox**: emails send through Resend, with an unsubscribe link and a daily cap. DMs are copied, sent by you on the platform, then marked sent. Nothing is sent automatically.
+4. **Outreach Inbox**: by default you send everything yourself: open an approved email in your mail app (or copy it), send DMs on the platform, then mark each sent. With `EMAIL_MODE=resend`, approved emails go out through Resend with an unsubscribe link and a daily cap.
 5. **Creator page / Pipeline**: log replies (sentiment updates the status), add notes and meetings, and move stages.
 6. **Follow-ups**: a follow-up is due 5 days after a send and is cleared when a reply is logged.
 7. **Analytics**: the funnel, reply and conversion rates, and LLM spend.
