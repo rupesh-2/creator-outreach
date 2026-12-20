@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import { LlmError, LlmRateLimited, type LlmProvider, type LlmRequest, type LlmResponse } from "../types";
+import { truncate } from "../../text";
 
 /**
  * Free-tier LLM providers that speak the OpenAI Chat Completions API.
@@ -116,9 +117,9 @@ export class CompatibleProvider implements LlmProvider {
     }
     if (allRateLimited && errors.length) {
       const wait = Math.max(...order.map((ep) => (cooldownUntil.get(keyOf(ep)) ?? 0) - Date.now()));
-      throw new LlmRateLimited(`Free LLM quota reached — ${errors.join(" | ")}`.slice(0, 900), Math.max(wait, DEFAULT_COOLDOWN_MS));
+      throw new LlmRateLimited(truncate(`Free LLM quota reached — ${errors.join(" | ")}`, 900), Math.max(wait, DEFAULT_COOLDOWN_MS));
     }
-    throw new LlmError(`All free LLM providers failed — ${errors.join(" | ")}`.slice(0, 900), retryable);
+    throw new LlmError(truncate(`All free LLM providers failed — ${errors.join(" | ")}`, 900), retryable);
   }
 
   private client(ep: Endpoint) {
@@ -190,10 +191,10 @@ export function stripFences(s: string): string {
 function describe(e: unknown): { message: string; status?: number; retryAfterMs?: number } {
   if (e instanceof OpenAI.APIError) {
     const ra = Number(e.headers?.get?.("retry-after"));
-    return { message: `${e.status ?? ""} ${e.message}`.trim().slice(0, 200), status: e.status, retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : undefined };
+    return { message: truncate(`${e.status ?? ""} ${e.message}`.trim(), 200), status: e.status, retryAfterMs: Number.isFinite(ra) && ra > 0 ? ra * 1000 : undefined };
   }
   if (e instanceof LlmError) return { message: e.message };
-  return { message: String((e as Error)?.message ?? e).slice(0, 200) };
+  return { message: truncate(String((e as Error)?.message ?? e), 200) };
 }
 
 /** Test hook. */

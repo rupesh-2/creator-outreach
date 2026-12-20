@@ -7,6 +7,7 @@
  * - Never infer a need from niche alone. Hypotheses never earn points.
  * - "confirmed" = stated by the creator in their own words; "observed" = visible on their pages/links.
  */
+import { sliceSafe } from "@/lib/text";
 
 export type EvidenceCategory = "confirmed" | "observed" | "hypothesis";
 export type EvidenceSource = "bio" | "caption" | "website" | "link" | "metrics" | "profile" | "manual" | "ai";
@@ -109,7 +110,7 @@ const LINK_RULES: { factor: FactorKey; signal: string; points: number; re: RegEx
 
 const clip = (s: string, i: number, len = 140) => {
   const start = Math.max(0, i - 50);
-  return (start > 0 ? "…" : "") + s.slice(start, start + len).replace(/\s+/g, " ").trim() + (start + len < s.length ? "…" : "");
+  return (start > 0 ? "…" : "") + sliceSafe(s, start, start + len).replace(/\s+/g, " ").trim() + (start + len < s.length ? "…" : "");
 };
 
 export function opportunityPriority(total: number): OpportunityPriority {

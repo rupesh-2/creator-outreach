@@ -9,6 +9,7 @@ import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
 import { fetchCreatorWeb, rescoreOpportunity } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import type { Platform } from "@/lib/types";
+import { truncate } from "@/lib/text";
 
 export type JobType = "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web";
 
@@ -260,7 +261,7 @@ export async function runJobs(
             processed++;
           }
         } catch (e) {
-          const msg = String((e as Error)?.message ?? e).slice(0, 1000);
+          const msg = truncate(String((e as Error)?.message ?? e), 1000);
           const limited = e as { rateLimited?: boolean; retryAfterMs?: number };
           if (limited?.rateLimited) {
             // Out of free quota: wait it out without using up an attempt.

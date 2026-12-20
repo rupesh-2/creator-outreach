@@ -1,4 +1,5 @@
 import type { Creator, CreatorPost } from "@/lib/types";
+import { truncate, wellFormed } from "@/lib/text";
 
 export interface Evidence {
   id: string; // E1, E2…
@@ -15,7 +16,8 @@ const compact = (n: number | null | undefined) => (n == null ? "unknown" : Intl.
  */
 export function buildEvidence(c: Creator, posts: CreatorPost[]): Evidence[] {
   const ev: Evidence[] = [];
-  const add = (e: Omit<Evidence, "id">) => ev.push({ id: `E${ev.length + 1}`, ...e });
+  // wellFormed: evidence is stored as JSON, and a broken emoji makes Postgres reject the whole row.
+  const add = (e: Omit<Evidence, "id">) => ev.push({ id: `E${ev.length + 1}`, ...e, text: wellFormed(e.text) });
 
   add({ kind: "profile", text: `Platform: ${c.platform}. Handle: @${c.handle}. Display name: ${c.display_name ?? "unknown"}.`, url: c.profile_url });
   if (c.bio?.trim()) add({ kind: "profile", text: `Bio: "${c.bio.trim()}"` });
@@ -33,7 +35,7 @@ export function buildEvidence(c: Creator, posts: CreatorPost[]): Evidence[] {
   const sorted = [...posts].sort((a, b) => (b.posted_at ?? "").localeCompare(a.posted_at ?? "")).slice(0, 15);
   for (const p of sorted) {
     const date = p.posted_at ? p.posted_at.slice(0, 10) : "unknown date";
-    const caption = (p.caption ?? "").replace(/\s+/g, " ").trim().slice(0, 400) || "(no caption collected)";
+    const caption = truncate((p.caption ?? "").replace(/\s+/g, " ").trim(), 400) || "(no caption collected)";
     add({
       kind: "post",
       url: p.url,

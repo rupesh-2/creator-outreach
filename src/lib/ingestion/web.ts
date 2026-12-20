@@ -1,6 +1,7 @@
 import "server-only";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { truncate } from "@/lib/text";
 
 /**
  * Fetches a creator's public website / link-in-bio page as plain text + links, for use as evidence.
@@ -135,13 +136,13 @@ export function extractPage(html: string, baseUrl: string): { title: string | nu
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(br|p|div|li|h[1-6]|section|article|header|footer|tr)\b[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
-  const text = decode([meta, body].filter(Boolean).join("\n"))
+  const fullText = decode([meta, body].filter(Boolean).join("\n"))
     .split("\n")
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean)
-    .join("\n")
-    .slice(0, MAX_TEXT);
-  return { title: title ? decode(title).replace(/\s+/g, " ").trim().slice(0, 200) : null, text, links: [...links].slice(0, 80) };
+    .join("\n");
+  const text = truncate(fullText, MAX_TEXT);
+  return { title: title ? truncate(decode(title).replace(/\s+/g, " ").trim(), 200) : null, text, links: [...links].slice(0, 80) };
 }
 
 export async function fetchWebPage(rawUrl: string): Promise<WebPage> {
@@ -163,6 +164,6 @@ export async function fetchWebPage(rawUrl: string): Promise<WebPage> {
     if (page.text.length < 40 && page.links.length < 3) return { ...base, final_url: res.url, title: page.title, links: page.links, error: "no readable text (page may need JavaScript)" };
     return { ...base, final_url: res.url, ...page, status: "ok" };
   } catch (e) {
-    return { ...base, error: String((e as Error).message ?? e).slice(0, 200) };
+    return { ...base, error: truncate(String((e as Error).message ?? e), 200) };
   }
 }

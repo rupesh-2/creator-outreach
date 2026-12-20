@@ -9,6 +9,7 @@
 import type { Platform } from "@/lib/types";
 import { cleanHandle, extractEmail, isoDate, num, profileUrl, str, type NormalizedCreator, type NormalizedPost } from "./normalize";
 import { inferRegion } from "./region";
+import { truncate } from "@/lib/text";
 
 const API = "https://api.apify.com/v2";
 
@@ -28,7 +29,7 @@ export async function startActorRun(token: string, actorId: string, input: unkno
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`Apify start failed ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw new Error(`Apify start failed ${res.status}: ${truncate(await res.text(), 300)}`);
   const { data } = (await res.json()) as { data: { id: string; defaultDatasetId: string } };
   return { runId: data.id, datasetId: data.defaultDatasetId };
 }

@@ -47,7 +47,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
       <Card className="mb-6">
         <CardContent className="pt-0">
           <Tabs defaultValue="csv">
-            <TabsList>
+            <TabsList className="h-auto flex-wrap">
               <TabsTrigger value="csv">CSV import</TabsTrigger>
               <TabsTrigger value="manual">Add manually</TabsTrigger>
               <TabsTrigger value="apify">Apify: profiles</TabsTrigger>
@@ -246,7 +246,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
 
       {creators.length ? (
         <ActionForm action={bulkAnalyze}>
-          <div className="mb-2 flex items-center gap-3 text-sm text-muted-foreground">
+          <div className="mb-2 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
             <span>
               {count} creator{count === 1 ? "" : "s"}
             </span>

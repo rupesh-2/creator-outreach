@@ -9,6 +9,7 @@ import { CompatibleProvider, configuredEndpoints, FREE_KEY_VARS, type Endpoint }
 import { OpenAIProvider } from "./providers/openai";
 import { toStrictJsonSchema } from "./schema";
 import { LlmError, type LlmProvider } from "./types";
+import { truncate } from "@/lib/text";
 
 export { LlmError };
 
@@ -105,7 +106,7 @@ export async function generateJson<T extends z.ZodType>(a: GenerateJsonArgs<T>):
         throw new LlmError("Model returned invalid JSON", true);
       }
       const parsed = a.schema.safeParse(json);
-      if (!parsed.success) throw new LlmError(`Schema validation failed: ${parsed.error.message.slice(0, 300)}`, true);
+      if (!parsed.success) throw new LlmError(`Schema validation failed: ${truncate(parsed.error.message, 300)}`, true);
 
       await a.db.from("llm_usage").insert({
         owner_id: a.ownerId, task: a.task, provider: a.provider, model: res.model,
@@ -126,7 +127,7 @@ export async function generateJson<T extends z.ZodType>(a: GenerateJsonArgs<T>):
   await a.db.from("llm_usage").insert({
     owner_id: a.ownerId, task: a.task, provider: a.provider, model: a.model,
     input_tokens: inTok, output_tokens: outTok, cost_usd: costUsd(a.model, inTok, outTok) ?? 0,
-    latency_ms: Date.now() - started, attempts: Math.min(attempts, 3), error: String((lastErr as Error)?.message ?? lastErr).slice(0, 500),
+    latency_ms: Date.now() - started, attempts: Math.min(attempts, 3), error: truncate(String((lastErr as Error)?.message ?? lastErr), 500),
   });
   throw lastErr;
 }
