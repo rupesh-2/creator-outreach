@@ -14,6 +14,7 @@ import { integrations } from "@/lib/env";
 import { AI_DISABLED_MESSAGE, SCRAPING_DISABLED_MESSAGE, modes } from "@/lib/modes";
 import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
+import { acceptProposal, createProposal, declineProposal, markProposalSent, withdrawProposal } from "@/lib/services/proposals";
 import { OPPORTUNITY_FACTORS, QUALITY_FACTORS, resolveScoringConfig } from "@/lib/scoring/config";
 import { MANUAL_QUALITY_FACTORS } from "@/lib/scoring/score";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -369,6 +370,11 @@ export const updateStatus = action(async ({ supabase, user }, fd) => {
   const { data: cur } = await supabase.from("creators").select("status").eq("id", id).eq("owner_id", user.id).single();
   if (cur?.status === "do_not_contact") throw new OutreachBlocked("Do-not-contact is permanent.");
   await setStatus(supabase, user.id, id, to, cur?.status);
+  if (to === "won") {
+    const { data: w } = await supabase.from("creators").select("deal_value_usd").eq("id", id).eq("owner_id", user.id).single();
+    if (w?.deal_value_usd == null) return "Marked won. Add the project value on the lead page so it counts toward revenue.";
+  }
+  if (to === "lost") return "Marked lost. Add the reason on the lead page: it feeds the lost-reasons report.";
   return "Status updated.";
 });
 
@@ -399,6 +405,57 @@ export const saveCrmFields = action(async ({ supabase, user }, fd) => {
   if (followUp && followUp !== before?.follow_up_at)
     await supabase.from("contact_events").insert({ owner_id: user.id, creator_id: id, type: "follow_up_set", body: `Follow-up set for ${followUp}` });
   return "Saved.";
+});
+
+// ───────────────────────── proposals & goals ─────────────────────────
+
+const usdAmount = (raw: string) => {
+  const v = Number(raw.replace(/[$,\s]/g, ""));
+  if (!raw || !Number.isFinite(v) || v < 0 || v > 10_000_000) throw new Error("Enter the amount in USD, e.g. 800.");
+  return Math.round(v * 100) / 100;
+};
+
+export const addProposal = action(async ({ supabase, user }, fd) => {
+  const title = s(fd, "title");
+  if (!title) throw new Error("Give the proposal a short title, e.g. “Online booking site”.");
+  const send = fd.get("send") === "on";
+  const p = await createProposal(supabase, user.id, s(fd, "creatorId"), { title, scope: s(fd, "scope") || null, amount: usdAmount(s(fd, "amount")), send });
+  return send ? `Proposal “${p.title}” recorded as sent; the lead moved to Proposal sent.` : `Draft proposal “${p.title}” saved.`;
+});
+
+export const proposalAction = action(async ({ supabase, user }, fd) => {
+  const id = s(fd, "proposalId");
+  switch (s(fd, "op")) {
+    case "sent":
+      await markProposalSent(supabase, user.id, id);
+      return "Marked as sent.";
+    case "accept":
+      await acceptProposal(supabase, user.id, id);
+      return "Accepted: the lead is now Won at the proposal amount.";
+    case "decline": {
+      const lost = fd.get("markLost") === "on";
+      await declineProposal(supabase, user.id, id, s(fd, "reason") || null, lost);
+      return lost ? "Declined; the lead is marked Lost." : "Declined.";
+    }
+    case "withdraw":
+      await withdrawProposal(supabase, user.id, id);
+      return "Withdrawn.";
+    default:
+      throw new Error("Unknown proposal action.");
+  }
+});
+
+export const saveGoals = action(async ({ supabase, user }, fd) => {
+  await getSettings(supabase, user.id);
+  const clients = Number(s(fd, "monthly_client_goal"));
+  if (!Number.isInteger(clients) || clients < 0 || clients > 100) throw new Error("Client goal must be a whole number from 0 to 100.");
+  const revenue = usdAmount(s(fd, "monthly_revenue_goal_usd"));
+  const { error } = await supabase.from("settings").update({ monthly_client_goal: clients, monthly_revenue_goal_usd: revenue }).eq("owner_id", user.id);
+  if (error) {
+    if (/monthly_/.test(error.message)) throw new Error("Goals need migration 0009 applied first.");
+    throw error;
+  }
+  return "Goals saved.";
 });
 
 export const addNote = action(async ({ supabase, user }, fd) => {

@@ -4,6 +4,8 @@ export const date = (s: string | null | undefined) => (s ? new Date(s).toLocaleD
 export const dateTime = (s: string | null | undefined) =>
   s ? new Date(s).toLocaleString("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 export const usd = (n: number | null | undefined) => (n == null ? "—" : `$${Number(n).toFixed(Number(n) < 1 ? 3 : 2)}`);
+/** Deal money: whole dollars with separators ($1,250). */
+export const money = (n: number | string | null | undefined) => (n == null || n === "" ? "—" : `$${Math.round(Number(n)).toLocaleString("en")}`);
 
 /** ISO timestamp n days from now (negative for the past). For per-request server rendering. */
 export const daysFromNow = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();

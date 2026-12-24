@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BarChart3, Bell, Brain, Inbox, KanbanSquare, LayoutDashboard, MessageSquareText, Search, Settings } from "lucide-react";
+import { Activity, BarChart3, Bell, Brain, CircleDollarSign, Inbox, KanbanSquare, LayoutDashboard, MessageSquareText, Search, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "cn";
@@ -14,6 +14,7 @@ const NAV = [
   { href: "/inbox", label: "Outreach Inbox", icon: Inbox },
   { href: "/pipeline", label: "Pipeline", icon: KanbanSquare },
   { href: "/follow-ups", label: "Follow-ups", icon: Bell },
+  { href: "/revenue", label: "Revenue", icon: CircleDollarSign },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/settings", label: "Settings", icon: Settings },
 ];

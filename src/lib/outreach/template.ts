@@ -48,14 +48,17 @@ export function buildTemplateOutreach(args: {
     mvp: `I could build a first version for you and adjust it with your feedback.${budget}`,
     partnership: "I'd also be open to building it together as a partnership: I'd bring the engineering, you'd bring the know-how of your business.",
   }[args.proposition];
+  // A website is easy to show: offer a sample instead of asking for a conversation.
+  const sample = c.platform === "google_maps" && o.id === "website_refresh";
   const shortAsk = { open: "Would that be useful?", mvp: "Would a first version be useful?", partnership: "Open to exploring it together?" }[args.proposition];
 
   const email_body = [
     `${hi},`,
     opening,
     `I'm ${sender}, a software engineer.${bio ? ` ${bio}` : ""} One idea: ${o.idea}.`,
-    ask,
-    "Would that be worth a short chat? If not, no worries at all.",
+    ...(sample
+      ? [`I can make a free sample of your new homepage so you can see it before deciding anything.${budget}`, "Want me to send one over? If not, no worries at all."]
+      : [ask, "Would that be worth a short chat? If not, no worries at all."]),
     sender,
   ].join("\n\n");
   const dm = `${hi}! ${opening} I'm ${sender}, a software engineer. One idea: ${o.idea}. ${shortAsk} No worries if not.`;
@@ -75,7 +78,7 @@ export function buildTemplateOutreach(args: {
     recommended_channel: recommended === "email" || recommended === "instagram_dm" || recommended === "tiktok_dm" ? recommended : "email",
     channel_reason: recommended === "email" ? "They list a public business email." : `No public email; ${recommended.replace(/_/g, " ")} matches their platform.`,
   };
-  const issues = lintOutreach(result, { includeBudget: args.includeBudget, evidence, channels: ["email", "instagram_dm", "tiktok_dm"] });
+  const issues = lintOutreach(result, { includeBudget: args.includeBudget, evidence, channels: ["email", "instagram_dm", "tiktok_dm"], senderBio: s.sender_bio });
   if (!o.opening) issues.unshift({ field: "observation", issue: "Generic opening: replace it with what you actually saw or were told." });
   if (!s.sender_name?.trim()) issues.unshift({ field: "email_body", issue: "Your first name isn't set in Settings: replace [your name]." });
   return { result, evidence, issues: dedupe(issues) };

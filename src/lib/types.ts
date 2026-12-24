@@ -205,6 +205,31 @@ export interface Settings {
   target_countries: string[];
   /** Scoring weights and thresholds (migration 0008); missing/partial values fall back to defaults. */
   scoring_config?: unknown;
+  /** Migration 0009; absent before it's applied. */
+  monthly_client_goal?: number;
+  monthly_revenue_goal_usd?: number | string;
+}
+
+export type ProposalStatus = "draft" | "sent" | "accepted" | "declined" | "withdrawn";
+export const PROPOSAL_STATUS_LABELS: Record<ProposalStatus, string> = {
+  draft: "Draft",
+  sent: "Sent",
+  accepted: "Accepted",
+  declined: "Declined",
+  withdrawn: "Withdrawn",
+};
+
+export interface Proposal {
+  id: string;
+  creator_id: string;
+  title: string;
+  scope: string | null;
+  amount_usd: number | string; // numeric comes back as a string from PostgREST
+  status: ProposalStatus;
+  sent_at: string | null;
+  decided_at: string | null;
+  decline_reason: string | null;
+  created_at: string;
 }
 
 export type EvidenceCategory = "confirmed" | "observed" | "hypothesis";

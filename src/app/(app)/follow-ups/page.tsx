@@ -49,7 +49,7 @@ function Section({ title, rows, today }: { title: string; rows: Creator[]; today
             <li key={c.id} className="flex flex-wrap items-center gap-3 p-3">
               <div className="min-w-0 flex-1">
                 <Link href={`/creators/${c.id}`} className="font-medium hover:underline">
-                  @{c.handle}
+                  {c.platform === "google_maps" ? c.display_name ?? c.handle : `@${c.handle}`}
                 </Link>
                 <div className="text-xs text-muted-foreground">
                   last contacted {date(c.last_contacted_at)} · follow-up {date(c.follow_up_at)}

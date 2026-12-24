@@ -3,7 +3,7 @@
  * suggests it. Deterministic and free (no AI). Derived from the Software Opportunity Score's evidence, so they
  * only use confirmed/observed evidence — hypotheses never produce an opportunity.
  */
-import type { OpportunityBreakdown, OpportunityEvidence, FactorKey } from "@/lib/scoring/opportunity";
+import { SITE_DOWN_EXCERPT, type OpportunityBreakdown, type OpportunityEvidence, type FactorKey } from "@/lib/scoring/opportunity";
 
 export interface OpportunityIdea {
   id: string;
@@ -64,7 +64,7 @@ const RULES: Rule[] = [
     short: "a new website",
     title: "A modern website that brings in bookings",
     problem: "Their web presence is missing, broken, insecure or out of date.",
-    idea: "a fast, mobile-friendly website with your services, reviews and a way to book or enquire",
+    idea: "a fast, mobile-friendly website with your services, reviews and a way to book or ask for a quote",
     scope: "4–6 page site, HTTPS, contact/booking form, Google listing links, basic SEO.",
     signals: ["no website", "website down or unreachable", "outdated website", "site not secure (no HTTPS)"],
     value: 80,
@@ -139,8 +139,12 @@ const OPENINGS: Record<string, (e: OpportunityEvidence) => string> = {
   "takes bookings/orders by DM, text or email": (e) =>
     `I noticed you take bookings ${/\bemail\b/i.test(e.excerpt) ? "by email" : /\btext\b/i.test(e.excerpt) ? "by text" : "through DMs"}.`,
   "no online booking": (e) => (/No website/.test(e.excerpt) ? "I noticed the only way to book with you seems to be by phone." : "I couldn't find a way to book with you online."),
-  "no website": () => "I noticed your Google listing doesn't link to a website.",
-  "website down or unreachable": () => "I tried the website on your Google listing and it didn't load for me.",
+  "no website": (e) => {
+    const instead = e.excerpt.match(/links to (?:an? )?(.+?), not a website/)?.[1];
+    if (!instead) return "I noticed your Google listing doesn't link to a website.";
+    return `I noticed your Google listing links to ${/ page$/.test(instead) ? `your ${instead}` : instead} rather than a website of your own.`;
+  },
+  "website down or unreachable": (e) => (e.excerpt === SITE_DOWN_EXCERPT ? "I tried the website on your Google listing and it didn't load for me." : ""),
   "outdated website": (e) => `I noticed your website ${e.excerpt.replace(/^Footer says/, "footer still says")}.`,
   "site not secure (no HTTPS)": () => "I noticed your website loads without HTTPS, so browsers label it “Not secure”.",
   "manual intake form": () => "I noticed new clients sign up through a separate form.",
@@ -155,6 +159,8 @@ const OPENINGS: Record<string, (e: OpportunityEvidence) => string> = {
   appointments: () => "I noticed you work by appointment.",
 };
 
+/** No website at all is the clearest problem to show: lead with it over everything but an explicit app request. */
+const NO_WEBSITE_BONUS = 35;
 const STRENGTH_BONUS = { confirmed: 20, observed: 0 } as const;
 
 /** Opportunities supported by the lead's scored evidence, strongest first. Your own recorded evidence adds one per factor. */
@@ -173,7 +179,7 @@ export function detectOpportunities(b: OpportunityBreakdown | null | undefined):
     const strength = evidence.some((e) => e.category === "confirmed") ? "confirmed" : "observed";
     const lead = [...evidence].sort((a, b) => (a.category === "confirmed" ? 0 : 1) - (b.category === "confirmed" ? 0 : 1))[0];
     const opening = OPENINGS[lead.signal]?.(lead) ?? "";
-    out.push({ id: r.id, short: r.short, title: r.title, problem: r.problem, idea: r.idea, opening, scope: r.scope, evidence, strength, rank: r.value + STRENGTH_BONUS[strength] });
+    out.push({ id: r.id, short: r.short, title: r.title, problem: r.problem, idea: r.idea, opening, scope: r.scope, evidence, strength, rank: r.value + (evidence.some((e) => e.signal === "no website") ? NO_WEBSITE_BONUS : STRENGTH_BONUS[strength]) });
   }
 
   // Your own notes on problem factors become an opportunity of their own, worded from your note.

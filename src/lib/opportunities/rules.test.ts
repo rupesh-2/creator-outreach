@@ -93,3 +93,34 @@ describe("buildTemplateOutreach", () => {
     ).toThrow(/No way to contact/);
   });
 });
+
+describe("website offers for Google Maps leads", () => {
+  const listing = { category: "House cleaning service", reviewCount: 80, hasWebsite: false, websiteFailed: false, bookingLinks: [], now };
+
+  it("leads with a website when there is none", () => {
+    expect(detectOpportunities(scoreOpportunity({ listing }))[0].id).toBe("website_refresh");
+  });
+
+  it("says a listing links to Facebook instead of claiming it links nowhere", () => {
+    const b = scoreOpportunity({ listing: { ...listing, listedWebsite: "https://www.facebook.com/acme" } });
+    const ideas = detectOpportunities(b);
+    expect(ideas[0].opening).toBe("I noticed your Google listing links to your Facebook page rather than a website of your own.");
+    expect(ideas.map((o) => o.id)).not.toContain("online_booking");
+  });
+
+  it("only says a site didn't load when that was verified", () => {
+    const b = scoreOpportunity({ listing: { ...listing, hasWebsite: true, websiteFailed: true } });
+    const site = () => detectOpportunities(b).find((o) => o.id === "website_refresh")!;
+    expect(site().opening).toMatch(/didn't load/);
+    b.factors.flatMap((f) => f.evidence).find((e) => e.signal === "website down or unreachable")!.excerpt = "The listed website could not be loaded";
+    expect(site().opening).toBe("");
+  });
+
+  it("offers a free sample homepage", () => {
+    const opportunity = detectOpportunities(scoreOpportunity({ listing }))[0];
+    const { result, issues } = buildTemplateOutreach({ creator: lead({ platform: "google_maps", display_name: "Acme Cleaning" }), opportunity, settings, proposition: "open", includeBudget: false });
+    expect(result.email_body).toContain("free sample of your new homepage");
+    expect(result.email_subject).toBe("A new website for Acme Cleaning?");
+    expect(issues).toEqual([]);
+  });
+});

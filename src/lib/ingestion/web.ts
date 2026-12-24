@@ -15,6 +15,8 @@ export interface WebPage {
   title: string | null;
   text: string | null;
   links: string[];
+  /** Every address in mailto links and the full visible text (not limited by the text/link caps). */
+  emails: string[];
   status: "ok" | "blocked" | "error";
   error: string | null;
 }
@@ -120,8 +122,48 @@ const decode = (s: string) =>
     .replace(/&#39;|&apos;/g, "'")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
 
+const EMAILS = /[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}/gi;
+const FREE_MAIL = /^(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|aol|icloud|me|mac|comcast|att|sbcglobal|bellsouth|verizon|cox|charter|proton|protonmail)\.(com|net|me|com\.au)$/;
+/** Site builders and hosts: an address on their domain is theirs, not the business's. */
+const HOSTED = /(^|\.)(wixsite|wix|weebly|squarespace|godaddysites|godaddy|wordpress|webflow|myshopify|square|netlify|vercel|carrd|linktr|beacons)\./;
+const NOT_A_CONTACT = /^(no-?reply|do-?not-?reply|postmaster|abuse|webmaster|user|name|your\.?(name|email)|you|email|example)@/;
+
+const bareHost = (h: string) => h.toLowerCase().replace(/^www\./, "");
+
+/**
+ * The business's own address among those on its site: one on the site's domain, else a personal mailbox (Gmail…).
+ * Other domains are ignored: they are usually the web agency or a widget vendor.
+ */
+export function pickBusinessEmail(emails: string[], siteUrl: string): string | null {
+  const host = bareHost(new URL(siteUrl).hostname);
+  const ok = [...new Set(emails.map((e) => e.toLowerCase()))].filter((e) => !NOT_A_CONTACT.test(e));
+  const domain = (e: string) => e.slice(e.indexOf("@") + 1);
+  const own = ok.find((e) => !HOSTED.test(domain(e)) && (host === domain(e) || host.endsWith(`.${domain(e)}`)));
+  return own ?? ok.find((e) => FREE_MAIL.test(domain(e))) ?? null;
+}
+
+/** Up to `max` contact/about pages linked from a page, on the same site; contact pages first. */
+export function contactPages(page: { links: string[] }, siteUrl: string, max = 2): string[] {
+  const host = bareHost(new URL(siteUrl).hostname);
+  const paths = page.links.flatMap((l) => {
+    const u = new URL(l);
+    u.hash = "";
+    return /^https?:$/.test(u.protocol) && bareHost(u.hostname) === host && /contact|get-in-touch|about/i.test(u.pathname) ? [u] : [];
+  });
+  const isContact = (u: URL) => (/contact|get-in-touch/i.test(u.pathname) ? 0 : 1);
+  return [...new Set(paths.sort((a, b) => isContact(a) - isContact(b)).map(String))].filter((u) => u !== siteUrl).slice(0, max);
+}
+
+/**
+ * Whether failed fetches really mean the site is broken: the domain doesn't exist, the page is gone, or the server
+ * errors. A refusal (401/403/421/429), a 503 (often a bot check) or a timeout only means we couldn't check.
+ */
+export function siteLooksDown(pages: { status: string; error?: string | null }[]): boolean {
+  return pages.length > 0 && pages.every((p) => p.status === "error" && /^HTTP (404|410|5(?!03)\d\d)\b|\bENOTFOUND\b/.test(p.error ?? ""));
+}
+
 /** Visible text, <title>, and absolute http(s) links from an HTML document. */
-export function extractPage(html: string, baseUrl: string): { title: string | null; text: string; links: string[] } {
+export function extractPage(html: string, baseUrl: string): { title: string | null; text: string; links: string[]; emails: string[] } {
   const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
   const meta = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']*)["']/i)?.[1];
   const links = new Set<string>();
@@ -142,11 +184,20 @@ export function extractPage(html: string, baseUrl: string): { title: string | nu
     .filter(Boolean)
     .join("\n");
   const text = truncate(fullText, MAX_TEXT);
-  return { title: title ? truncate(decode(title).replace(/\s+/g, " ").trim(), 200) : null, text, links: [...links].slice(0, 80) };
+  const mailto = [...links].filter((l) => l.startsWith("mailto:")).map((l) => {
+    const to = l.slice(7).split("?")[0];
+    try {
+      return decodeURIComponent(to);
+    } catch {
+      return to;
+    }
+  });
+  const emails = [...new Set([...mailto, fullText].flatMap((t) => t.match(EMAILS) ?? []).map((e) => e.toLowerCase()))];
+  return { title: title ? truncate(decode(title).replace(/\s+/g, " ").trim(), 200) : null, text, links: [...links].slice(0, 80), emails };
 }
 
 export async function fetchWebPage(rawUrl: string): Promise<WebPage> {
-  const base: WebPage = { url: rawUrl, final_url: null, title: null, text: null, links: [], status: "error", error: null };
+  const base: WebPage = { url: rawUrl, final_url: null, title: null, text: null, links: [], emails: [], status: "error", error: null };
   const url = normalizeUrl(rawUrl);
   if (!url) return { ...base, error: "invalid URL" };
   try {
@@ -161,7 +212,7 @@ export async function fetchWebPage(rawUrl: string): Promise<WebPage> {
     const html = (await res.text()).slice(0, MAX_BYTES);
     const page = extractPage(html, res.url);
     // Link-in-bio pages are often mostly links: keep them if there are enough links to be useful evidence.
-    if (page.text.length < 40 && page.links.length < 3) return { ...base, final_url: res.url, title: page.title, links: page.links, error: "no readable text (page may need JavaScript)" };
+    if (page.text.length < 40 && page.links.length < 3) return { ...base, final_url: res.url, title: page.title, links: page.links, emails: page.emails, error: "no readable text (page may need JavaScript)" };
     return { ...base, final_url: res.url, ...page, status: "ok" };
   } catch (e) {
     return { ...base, error: truncate(String((e as Error).message ?? e), 200) };

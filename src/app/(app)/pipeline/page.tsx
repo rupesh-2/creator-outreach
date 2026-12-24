@@ -4,7 +4,7 @@ import { PriorityBadge } from "@/components/badges";
 import { NativeSelect } from "@/components/native-select";
 import { PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
-import { compact, date } from "@/lib/format";
+import { compact, date, money } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
 import { CREATOR_STATUSES, STATUS_LABELS, type Creator, type CreatorStatus } from "@/lib/types";
 import { updateStatus } from "../actions";
@@ -29,7 +29,7 @@ export default async function PipelinePage({ searchParams }: PageProps<"/pipelin
   const cols = all ? CREATOR_STATUSES.filter((s) => s !== "do_not_contact") : COLUMNS;
   const { data } = await supabase
     .from("creators")
-    .select("id, handle, platform, followers, score, priority, status, last_contacted_at, follow_up_at")
+    .select("id, handle, display_name, platform, followers, score, priority, status, last_contacted_at, follow_up_at, expected_value_usd, deal_value_usd")
     .in("status", cols)
     .order("score", { ascending: false, nullsFirst: false })
     .limit(1000);
@@ -47,22 +47,29 @@ export default async function PipelinePage({ searchParams }: PageProps<"/pipelin
         <div className="flex gap-3">
           {cols.map((s) => {
             const items = by.get(s) ?? [];
+            // Won/lost show the actual project value; open stages show the expected value.
+            const value = items.reduce((a, c) => a + Number((s === "won" ? c.deal_value_usd : c.expected_value_usd) ?? 0), 0);
             return (
               <section key={s} className="w-64 shrink-0 rounded-xl bg-muted/40 p-2">
                 <h2 className="mb-2 flex items-center justify-between px-1 text-xs font-semibold">
-                  {STATUS_LABELS[s]} <span className="text-muted-foreground tabular-nums">{items.length}</span>
+                  {STATUS_LABELS[s]}
+                  <span className="text-muted-foreground tabular-nums">
+                    {items.length}
+                    {value > 0 && s !== "lost" && ` · ${money(value)}`}
+                  </span>
                 </h2>
                 <ul className="space-y-2">
                   {items.slice(0, 60).map((c) => (
                     <li key={c.id} className="rounded-lg border bg-card p-2 text-sm shadow-xs">
                       <div className="flex items-center justify-between gap-2">
                         <Link href={`/creators/${c.id}`} className="truncate font-medium hover:underline">
-                          @{c.handle}
+                          {c.platform === "google_maps" ? (c.display_name ?? c.handle) : `@${c.handle}`}
                         </Link>
                         <PriorityBadge priority={c.priority} score={c.score} />
                       </div>
                       <div className="mt-0.5 text-xs text-muted-foreground">
-                        {c.platform} · {compact(c.followers)}
+                        {c.platform === "google_maps" ? "Google Maps" : `${c.platform} · ${compact(c.followers)}`}
+                        {(c.deal_value_usd ?? c.expected_value_usd) != null && ` · ${money(c.deal_value_usd ?? c.expected_value_usd)}`}
                         {c.last_contacted_at && ` · sent ${date(c.last_contacted_at)}`}
                         {c.follow_up_at && ` · f/u ${date(c.follow_up_at)}`}
                       </div>

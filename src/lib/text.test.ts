@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildEvidence } from "@/lib/ai/evidence";
 import type { Creator, CreatorPost } from "@/lib/types";
-import { sliceSafe, truncate, wellFormed } from "./text";
+import { sliceSafe, truncate, wellFormed, unescapeNewlines } from "./text";
 
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -28,5 +28,12 @@ describe("emoji-safe text helpers", () => {
     const creator = { platform: "instagram", handle: "t", profile_url: "u", followers: 1, posts_last_30d: 1 } as unknown as Creator;
     const ev = buildEvidence(creator, [{ caption, url: "p", posted_at: "2026-11-14T00:00:00Z", views: null, likes: 1, comments: 0 } as unknown as CreatorPost]);
     expect(ev.some((e) => LONE.test(e.text))).toBe(false);
+  });
+});
+
+describe("unescapeNewlines", () => {
+  it("turns written-out line breaks into real ones", () => {
+    expect(unescapeNewlines("Hi\\n\\nThanks\\r\\nR")).toBe("Hi\n\nThanks\nR");
+    expect(unescapeNewlines("Hi\nthere")).toBe("Hi\nthere");
   });
 });

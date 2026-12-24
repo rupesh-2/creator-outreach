@@ -1,6 +1,6 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchWebPage, normalizeUrl } from "@/lib/ingestion/web";
+import { contactPages, fetchWebPage, normalizeUrl, pickBusinessEmail, siteLooksDown } from "@/lib/ingestion/web";
 import { resolveScoringConfig, type ScoringConfig } from "@/lib/scoring/config";
 import { prospectScore, scoreOpportunity, type ManualEvidence, type OpportunityBreakdown } from "@/lib/scoring/opportunity";
 import type { EvidenceRecord } from "@/lib/types";
@@ -31,13 +31,14 @@ export function urlsInText(text: string | null | undefined): string[] {
 
 /**
  * Fetch the creator's public website / link-in-bio (and up to 2 non-social links from a link hub) into web_pages.
+ * If the lead has no email, also looks for one there and on up to 2 contact/about pages of the same site.
  * Skips URLs fetched within the last 30 days unless `force`.
  */
 export async function fetchCreatorWeb(db: SupabaseClient, ownerId: string, creatorId: string, opts: { force?: boolean } = {}) {
-  const { data: c } = await db.from("creators").select("external_url, bio").eq("id", creatorId).eq("owner_id", ownerId).maybeSingle();
+  const { data: c } = await db.from("creators").select("external_url, bio, business_email").eq("id", creatorId).eq("owner_id", ownerId).maybeSingle();
   if (!c) throw new Error("Creator not found");
   const roots = [...new Set([normalizeUrl(c.external_url), ...urlsInText(c.bio)].filter((u): u is string => !!u && !SOCIAL.test(u)))].slice(0, 3);
-  if (!roots.length) return { fetched: 0, ok: 0, skipped: 0, note: "No website or link-in-bio to research." };
+  if (!roots.length) return { fetched: 0, ok: 0, skipped: 0, emailFound: false, note: "No website or link-in-bio to research." };
 
   const { data: existing } = await db.from("web_pages").select("url, fetched_at").eq("creator_id", creatorId);
   const fresh = new Set(
@@ -47,6 +48,9 @@ export async function fetchCreatorWeb(db: SupabaseClient, ownerId: string, creat
   let fetched = 0;
   let ok = 0;
   let skipped = 0;
+  let emailFound = false;
+  let needsEmail = !c.business_email;
+  const contact = new Set<string>();
   const queue = [...roots];
   const seen = new Set<string>();
   while (queue.length && fetched < 5) {
@@ -75,13 +79,35 @@ export async function fetchCreatorWeb(db: SupabaseClient, ownerId: string, creat
       },
       { onConflict: "creator_id,url" },
     );
+    if (needsEmail && (roots.includes(url) || contact.has(url))) {
+      const site = page.final_url ?? url;
+      const email = pickBusinessEmail(page.emails, site);
+      if (email) {
+        needsEmail = false;
+        emailFound = await saveFoundEmail(db, ownerId, creatorId, email);
+      } else if (page.status === "ok" && roots.includes(url) && !HUB.test(site)) {
+        const more = contactPages(page, site);
+        more.forEach((u) => contact.add(u));
+        queue.unshift(...more);
+      }
+    }
     // Follow a link hub one level to the creator's own store/booking/site.
     if (page.status === "ok" && HUB.test(page.final_url ?? url) && roots.includes(url)) {
       const outbound = page.links.filter((l) => /^https?:/i.test(l) && !SOCIAL.test(l) && !HUB.test(l)).slice(0, 2);
       queue.push(...outbound);
     }
   }
-  return { fetched, ok, skipped, note: null as string | null };
+  return { fetched, ok, skipped, emailFound, note: null as string | null };
+}
+
+/** Fills an empty business email; never replaces one, and never brings back an address that opted out. */
+async function saveFoundEmail(db: SupabaseClient, ownerId: string, creatorId: string, email: string): Promise<boolean> {
+  const { data: dnc, error: dncError } = await db.from("do_not_contact").select("id").eq("owner_id", ownerId).eq("email", email).limit(1);
+  if (dncError) throw dncError;
+  if (dnc?.length) return false;
+  const { data, error } = await db.from("creators").update({ business_email: email }).eq("id", creatorId).eq("owner_id", ownerId).is("business_email", null).select("id");
+  if (error) throw error;
+  return !!data?.length;
 }
 
 /** Evidence you recorded for a lead, oldest first. Empty before migration 0006 (no table yet). */
@@ -119,7 +145,7 @@ export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, cr
   const [{ data: c }, { data: posts }, { data: pages }, { data: adj }, config, manual] = await Promise.all([
     db.from("creators").select("platform, niche, review_count, raw, bio, external_url, business_email, followers, engagement_rate, score, opportunity_score, opportunity_breakdown").eq("id", creatorId).eq("owner_id", ownerId).single(),
     db.from("creator_posts").select("caption, url, posted_at").eq("creator_id", creatorId).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
-    db.from("web_pages").select("url, final_url, text, links, status").eq("creator_id", creatorId),
+    db.from("web_pages").select("url, final_url, text, links, status, error").eq("creator_id", creatorId),
     db.from("score_adjustments").select("delta").eq("creator_id", creatorId).eq("score", "opportunity"),
     ctx.config ?? getSettings(db, ownerId).then((st) => resolveScoringConfig(st.scoring_config)),
     ctx.manual ?? loadManualEvidence(db, creatorId),
@@ -127,7 +153,7 @@ export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, cr
   if (!c) throw new Error("Creator not found");
   const fetched = pages ?? [];
   const okPages = fetched.filter((p) => p.status === "ok");
-  const raw = (c.raw ?? {}) as { bookingLinks?: string[]; reserveTableUrl?: string | null };
+  const raw = (c.raw ?? {}) as { bookingLinks?: string[]; reserveTableUrl?: string | null; listedWebsite?: string | null };
   const breakdown = scoreOpportunity({
     config,
     manual,
@@ -137,8 +163,8 @@ export async function rescoreOpportunity(db: SupabaseClient, ownerId: string, cr
             category: c.niche,
             reviewCount: c.review_count,
             hasWebsite: !!c.external_url,
-            // "blocked" = robots.txt said no: the site works, we just didn't read it.
-            websiteFailed: !!c.external_url && fetched.length > 0 && fetched.every((p) => p.status === "error"),
+            listedWebsite: raw.listedWebsite,
+            websiteFailed: !!c.external_url && siteLooksDown(fetched),
             bookingLinks: [...(raw.bookingLinks ?? []), ...(raw.reserveTableUrl ? [raw.reserveTableUrl] : [])],
           }
         : undefined,

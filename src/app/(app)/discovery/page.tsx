@@ -67,7 +67,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
               {!apify && <ApifyMissing />}
               <ActionForm action={queueMapsSearch} className="grid gap-3 lg:grid-cols-[1fr_1fr_140px_auto]" resetOnSuccess>
                 <Field label="Business type">
-                  <Input name="search" placeholder="dentist" required />
+                  <Input name="search" placeholder="house cleaning service" required />
                 </Field>
                 <Field label="Locations (one per line, max 5)">
                   <Textarea name="locations" rows={2} placeholder={"Austin, TX, USA\nBrisbane, QLD, Australia"} required />
@@ -83,7 +83,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                 </div>
               </ActionForm>
               <p className="mt-2 text-xs text-muted-foreground">
-                Pick appointment-based businesses (dentists, salons, physios, gyms, tattoo studios, med spas): they gain the most from a website or online booking. Cost is about $0.004 per business,
+                Try local trades (house cleaners, landscapers, painters, mobile detailers): an old or insecure website is a problem you can show them by email. Then filter by &ldquo;Ready to email: website problem&rdquo;. Cost is about $0.004 per business,
                 plus $0.002 when &ldquo;Find emails&rdquo; reads their website. Each run stops at ${apifyCap} (APIFY_MAX_USD_PER_RUN). Closed businesses are skipped; websites are then checked for free to score the opportunity.
               </p>
               <QueueRunner />
@@ -205,6 +205,11 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
               {PLATFORM_LABELS[p]}
             </option>
           ))}
+        </NativeSelect>
+        <NativeSelect name="ready" defaultValue={f.ready ?? ""}>
+          <option value="">Any contact info</option>
+          <option value="website">Ready to email: website problem</option>
+          <option value="email">Ready to email: all</option>
         </NativeSelect>
         <NativeSelect name="opportunity" defaultValue={f.opportunity ?? ""}>
           <option value="">All opportunity levels</option>

@@ -3,9 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ANALYSIS_SYSTEM, AnalysisSchema, buildAnalysisPrompt, groundAnalysis, type AnalysisResult } from "@/lib/ai/analysis";
 import { buildEvidence, type Evidence } from "@/lib/ai/evidence";
-import { OUTREACH_SYSTEM, OutreachSchema, availableChannels, buildOutreachPrompt, fallbackChannel, lintOutreach } from "@/lib/ai/outreach";
+import { OutreachSchema, availableChannels, buildOutreachPrompt, fallbackChannel, lintOutreach, outreachSystem } from "@/lib/ai/outreach";
 import { generateJson } from "@/lib/llm";
 import { modes } from "@/lib/modes";
+import { unescapeNewlines } from "@/lib/text";
 import { detectOpportunities } from "@/lib/opportunities/rules";
 import { buildTemplateOutreach } from "@/lib/outreach/template";
 import type { Creator, CreatorPost, MessageChannel } from "@/lib/types";
@@ -140,13 +141,13 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
   const channels = availableChannels(creator);
   if (!channels.length) throw new Error("No way to contact this lead yet: add a business email (or the profile that has messaging) first.");
 
-  const { data: out } = await generateJson({
+  const { data: raw } = await generateJson({
     db,
     ownerId,
     task: "outreach",
     provider: settings.llm_provider,
     model: modelFor(settings.llm_provider, settings.outreach_model),
-    system: OUTREACH_SYSTEM,
+    system: outreachSystem(creator.platform),
     prompt: buildOutreachPrompt({ creator, evidence, analysis: analysis.result as AnalysisResult, settings, ...opts }),
     schema: OutreachSchema,
     schemaName: "creator_outreach",
@@ -155,7 +156,10 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
     useCache: !opts.fresh,
   });
 
-  const issues = lintOutreach(out, { includeBudget: opts.includeBudget, evidence, channels });
+  const out = { ...raw };
+  for (const k of ["instagram_dm", "tiktok_dm", "email_body", "follow_up"] as const) out[k] = unescapeNewlines(out[k]);
+
+  const issues = lintOutreach(out, { includeBudget: opts.includeBudget, evidence, channels, senderBio: settings.sender_bio });
   const recommended: MessageChannel = channels.includes(out.recommended_channel) ? out.recommended_channel : fallbackChannel(channels);
   const channelReason = channels.includes(out.recommended_channel)
     ? out.channel_reason

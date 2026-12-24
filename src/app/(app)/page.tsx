@@ -2,8 +2,9 @@ import Link from "next/link";
 import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { Empty, PageHeader, Stat } from "@/components/page-header";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { compact, date, pct } from "@/lib/format";
+import { compact, date, money, pct } from "@/lib/format";
 import { funnel } from "@/lib/services/metrics";
+import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
 import { ACTIVE_STATUSES, type Creator } from "@/lib/types";
 
@@ -13,7 +14,8 @@ export default async function OverviewPage() {
   startOfDay.setHours(0, 0, 0, 0);
   const today = new Date().toISOString().slice(0, 10);
 
-  const [f, { count: todayCount }, { data: review }, { data: due }, { data: jobs }] = await Promise.all([
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+  const [f, { count: todayCount }, { data: review }, { data: due }, { data: jobs }, settings, { data: wonMonth }] = await Promise.all([
     funnel(supabase, user.id),
     supabase.from("creators").select("id", { count: "exact", head: true }).gte("created_at", startOfDay.toISOString()),
     supabase.from("creators").select("*").eq("status", "ready_for_review").order("score", { ascending: false }).limit(6),
@@ -25,7 +27,12 @@ export default async function OverviewPage() {
       .order("follow_up_at")
       .limit(6),
     supabase.from("jobs").select("status").in("status", ["queued", "running", "failed"]),
+    getSettings(supabase, user.id),
+    supabase.from("creators").select("deal_value_usd").eq("status", "won").gte("closed_at", monthStart),
   ]);
+  const clientGoal = settings.monthly_client_goal ?? 2;
+  const revenueGoal = Number(settings.monthly_revenue_goal_usd ?? 1000);
+  const wonRevenue = (wonMonth ?? []).reduce((a, w) => a + Number(w.deal_value_usd ?? 0), 0);
   const jobCounts = (jobs ?? []).reduce<Record<string, number>>((a, j) => ({ ...a, [j.status]: (a[j.status] ?? 0) + 1 }), {});
 
   return (
@@ -38,8 +45,17 @@ export default async function OverviewPage() {
         <Stat label="Replies" value={compact(f.replied)} hint={`${pct(f.replyRate)} reply rate`} />
         <Stat label="Positive replies" value={compact(f.positive)} hint={`${pct(f.positiveRate)} of contacted`} />
         <Stat label="Meetings booked" value={compact(f.meetings)} />
-        <Stat label="Partnerships" value={compact(f.partnerships)} />
-        <Stat label="Outreach conversion" value={pct(f.conversion)} hint="Partnerships ÷ contacted" />
+        <Stat label="Clients won (all time)" value={compact(f.partnerships)} />
+        <Stat label="Outreach conversion" value={pct(f.conversion)} hint="Won ÷ contacted" />
+        <Stat
+          label="This month"
+          value={
+            <Link href="/revenue" className="hover:underline">
+              {(wonMonth ?? []).length} / {clientGoal} clients
+            </Link>
+          }
+          hint={`${money(wonRevenue)} of ${money(revenueGoal)} revenue goal`}
+        />
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">

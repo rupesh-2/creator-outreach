@@ -1,8 +1,19 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { SITE_DOWN_EXCERPT } from "@/lib/scoring/opportunity";
 import { ACTIVE_STATUSES, CREATOR_STATUSES, PLATFORMS, PRE_CONTACT_STATUSES } from "@/lib/types";
 
 /** Reached out at least once: a send was recorded, or the lead has moved into conversation or closed after contact. */
 const CONTACTED_FILTER = `last_contacted_at.not.is.null,status.in.(${[...ACTIVE_STATUSES, "won", "lost"].join(",")})`;
+
+/** Website problems you can see for yourself and point to in a first email. */
+const WEBSITE_PROBLEMS = [
+  { signal: "no website" },
+  { signal: "outdated website" },
+  { signal: "site not secure (no HTTPS)" },
+  { signal: "website down or unreachable", excerpt: SITE_DOWN_EXCERPT },
+];
+/** PostgREST or() list: the stored opportunity evidence contains any of the problems. */
+export const websiteProblemFilter = WEBSITE_PROBLEMS.map((ev) => `opportunity_breakdown->factors.cs.${JSON.stringify(JSON.stringify([{ evidence: [ev] }]))}`).join(",");
 
 export const SORTS = {
   score: "score",
@@ -22,6 +33,8 @@ export interface CreatorFilters {
   status?: string;
   /** high | promising | research | low | unscored */
   opportunity?: string;
+  /** "email" = has an email, not contacted yet; "website" = the same, with a visible website problem */
+  ready?: string;
   /** "todo" = never contacted (and allowed to be); "done" = contacted at least once */
   contact?: string;
   /** "target" | "unknown" | ISO country code */
@@ -44,6 +57,8 @@ export function creatorQuery(db: SupabaseClient, f: CreatorFilters, columns = "*
   if (f.status && (CREATOR_STATUSES as readonly string[]).includes(f.status)) q = q.eq("status", f.status);
   if (f.opportunity === "unscored") q = q.is("opportunity_score", null);
   else if (f.opportunity && ["high", "promising", "research", "low"].includes(f.opportunity)) q = q.eq("opportunity_priority", f.opportunity);
+  if (f.ready === "email" || f.ready === "website") q = q.not("business_email", "is", null).in("status", PRE_CONTACT_STATUSES);
+  if (f.ready === "website") q = q.or(websiteProblemFilter);
   if (f.contact === "todo") q = q.is("last_contacted_at", null).in("status", PRE_CONTACT_STATUSES);
   else if (f.contact === "done") q = q.or(CONTACTED_FILTER);
   const codes = targetCountries.filter((c) => /^[A-Z]{2}$/.test(c));

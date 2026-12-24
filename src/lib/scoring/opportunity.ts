@@ -98,7 +98,9 @@ export interface BusinessListing {
   reviewCount: number | null;
   /** The listing names its own website (not a Facebook page). */
   hasWebsite: boolean;
-  /** Website listed, fetched, and every fetch failed. */
+  /** What the listing links to when that isn't their own site (e.g. a Facebook page). */
+  listedWebsite?: string | null;
+  /** Website listed, and it is really broken (not just refusing our bot). */
   websiteFailed: boolean;
   /** Booking/reservation links from the listing itself. */
   bookingLinks: string[];
@@ -185,6 +187,17 @@ const APPOINTMENT_CATEGORY =
 const BOOKING_LINK =
   /(calendly|acuityscheduling|squareup|square\.site|vagaro|fresha|mindbody|setmore|booksy|glossgenius|schedulicity|zenoti|janeapp|opentable|resy\.com|toasttab|zocdoc|nexhealth|localmed|simplepractice|housecallpro|jobber|servicetitan|book(ing)?[-./]|\/book\b|appointments?)/i;
 
+/** Recorded only when the site is really broken. Older scores used other wording for mere bot refusals, so messages check for this text. */
+export const SITE_DOWN_EXCERPT = "The listed website no longer exists or returns an error";
+
+/** Names the page a listing links to instead of a website: "a Facebook page", "an Instagram page", "yelp.com". */
+export function linkedInstead(url: string | null | undefined): string | null {
+  if (!url) return null;
+  if (/facebook\.com|fb\.me/i.test(url)) return "a Facebook page";
+  if (/instagram\.com/i.test(url)) return "an Instagram page";
+  return url.replace(/^https?:\/\/(www\.)?/i, "").split(/[/?#]/)[0] || null;
+}
+
 type Recorder = (factor: FactorKey, signal: string, points: number, ev: OpportunityEvidence) => void;
 
 function listingSignals(l: BusinessListing, pages: NonNullable<OpportunityInput["pages"]>, record: Recorder) {
@@ -193,8 +206,10 @@ function listingSignals(l: BusinessListing, pages: NonNullable<OpportunityInput[
   if (reviews >= 20) record("business", "established local business", reviews >= 100 ? 15 : 11, ev("established local business", `Google Maps listing with ${reviews.toLocaleString("en")} reviews`));
   if (reviews >= 50) record("demand", "steady customer demand", reviews >= 200 ? 8 : 5, ev("steady customer demand", `${reviews.toLocaleString("en")} customers left a review`));
 
-  if (!l.hasWebsite) record("operations", "no website", 15, ev("no website", "Google Maps listing has no website of its own"));
-  else if (l.websiteFailed) record("operations", "website down or unreachable", 12, ev("website down or unreachable", "The listed website could not be loaded"));
+  const instead = l.hasWebsite ? null : linkedInstead(l.listedWebsite);
+  if (!l.hasWebsite)
+    record("operations", "no website", 15, ev("no website", instead ? `Google Maps listing links to ${instead}, not a website of its own` : "Google Maps listing has no website of its own", instead ? l.listedWebsite : null));
+  else if (l.websiteFailed) record("operations", "website down or unreachable", 12, ev("website down or unreachable", SITE_DOWN_EXCERPT));
 
   const year = (l.now ?? new Date()).getFullYear();
   for (const p of pages) {
@@ -211,8 +226,8 @@ function listingSignals(l: BusinessListing, pages: NonNullable<OpportunityInput[
     record("workflows", "appointment-based business", 6, ev("appointment-based business", `Category: ${l.category}`));
     const links = [...l.bookingLinks, ...pages.flatMap((p) => p.links ?? [])];
     const bookable = links.some((x) => BOOKING_LINK.test(x)) || pages.some((p) => /\b(book (now|online|an appointment)|schedule (online|now)|online booking)\b/i.test(p.text ?? ""));
-    // Only claim "no online booking" when we actually looked at their site (or they have none).
-    if (!bookable && (!l.hasWebsite || pages.length))
+    // Only claim "no online booking" when we actually looked at their site (or they have none, not even a social page).
+    if (!bookable && !instead && (!l.hasWebsite || pages.length))
       record("software_interest", "no online booking", 12, ev("no online booking", l.hasWebsite ? "No online booking found on their website" : "No website, so customers can only book by phone"));
   }
 }

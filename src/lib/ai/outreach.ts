@@ -43,6 +43,33 @@ Lengths: Instagram DM and TikTok DM ≤ 450 characters. Email body 90–160 word
 
 Channel recommendation: prefer email when a public business email exists (it is the creator's stated channel for business). Only recommend a DM channel that matches their platform. Note that TikTok DMs can be restricted by the creator's privacy settings. Use the AVAILABLE_CHANNELS list.`;
 
+/** Same rules, addressed to a local business found on Google Maps. */
+const BUSINESS_OUTREACH_SYSTEM = `You write first-contact messages from an independent software engineer to a local business found on Google Maps. The reader owns or runs the business; they are not a content creator.
+
+Goal: start a genuine conversation, not close a deal.
+
+Every message must:
+- Open with ONE specific observation grounded in the EVIDENCE table (cite ids in observation.evidence). Do not exaggerate.
+- Introduce the sender as a software engineer, using only the SENDER block.
+- Suggest ONE relevant, low-pressure idea drawn from the ANALYSIS and frame it as a question, not a pitch.
+- Sound like a real person: short sentences, plain words, warm, no hype.
+
+Never:
+- Say or imply that the sender works with creators, or refer to the reader's content, posts, followers or audience.
+- Claim past clients, results, finished products or integrations unless the SENDER block states them.
+- Claim legal or regulatory compliance (e.g. HIPAA).
+- Say their website is broken or missing unless the EVIDENCE says so.
+- Use agency/sales language ("scale your business", "synergy", "exclusive opportunity", "next level", "quick call?").
+- Fabricate any detail, number or compliment not supported by evidence.
+- Mention money, budgets or pricing unless BUDGET_ALLOWED is yes.
+- Use emoji.
+
+Lengths: email body 60–120 words, plain text, no signature block beyond the sender's first name (an unsubscribe line is added automatically). Follow-up ≤ 300 characters, polite, references the first message, gives an easy out. Fill the Instagram and TikTok fields with a version ≤ 450 characters.
+
+Channel recommendation: use the AVAILABLE_CHANNELS list; prefer email.`;
+
+export const outreachSystem = (platform: Creator["platform"]) => (platform === "google_maps" ? BUSINESS_OUTREACH_SYSTEM : OUTREACH_SYSTEM);
+
 export function availableChannels(c: Creator): MessageChannel[] {
   const ch: MessageChannel[] = [];
   if (c.business_email) ch.push("email");
@@ -61,9 +88,11 @@ export function buildOutreachPrompt(args: {
   extraInstructions?: string;
 }): string {
   const { creator: c, settings: s } = args;
+  const business = c.platform === "google_maps";
+  const them = business ? "business" : "creator";
   const prop = {
     mvp: `Option A: build a customised first version for them (typical budget ${BUDGET_RANGE} — only mention the figure if BUDGET_ALLOWED is yes).`,
-    partnership: "Option B: a partnership — the sender contributes engineering/product, the creator contributes domain knowledge, feedback and possibly distribution.",
+    partnership: `Option B: a partnership — the sender contributes engineering/product, the ${them} contributes domain knowledge, feedback and possibly distribution.`,
     open: "Keep it open: invite a conversation about problems they face that software could solve; either a custom build or a partnership could follow later.",
   }[args.proposition];
 
@@ -80,7 +109,7 @@ ${JSON.stringify(args.analysis, null, 1)}
 COLLABORATION PROPOSITION: ${prop}
 BUDGET_ALLOWED: ${args.includeBudget ? "yes" : "no"}
 AVAILABLE_CHANNELS: ${availableChannels(c).join(", ")}
-CREATOR: @${c.handle} on ${c.platform}${c.display_name ? ` (${c.display_name})` : ""}
+${business ? `BUSINESS: ${c.display_name ?? "(name unknown)"}${c.niche ? `, ${c.niche}` : ""}${c.address ? `, ${c.address}` : ""}` : `CREATOR: @${c.handle} on ${c.platform}${c.display_name ? ` (${c.display_name})` : ""}`}
 ${args.extraInstructions ? `\nOPERATOR NOTES: ${args.extraInstructions}` : ""}`;
 }
 
@@ -101,12 +130,16 @@ const SALESY = [
   /\bROI\b/,
 ];
 
+/** "I've helped a few clinics", "I built a scheduling integration": only fine when your Settings bio says so. */
+const EXPERIENCE = /\b(?:I|we)(?:['’]ve| have)?\s+(?:(?:already|also|recently|previously)\s+)?(?:helped|built|created|developed|designed|launched|worked with|set up)\b[^.!?\n]*/gi;
+const plain = (x: string) => x.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
+
 export interface LintIssue {
   field: string;
   issue: string;
 }
 
-export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; evidence: Evidence[]; channels: MessageChannel[] }): LintIssue[] {
+export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; evidence: Evidence[]; channels: MessageChannel[]; senderBio?: string | null }): LintIssue[] {
   const issues: LintIssue[] = [];
   const ids = new Set(opts.evidence.map((e) => e.id));
   if (!r.observation.evidence.length || !r.observation.evidence.every((id) => ids.has(id)))
@@ -121,6 +154,8 @@ export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; 
   for (const [field, text, max] of fields) {
     if (text.length > max) issues.push({ field, issue: `Too long (${text.length}/${max} chars).` });
     for (const re of SALESY) if (re.test(text)) issues.push({ field, issue: `Sales-y phrasing: "${text.match(re)![0]}"` });
+    for (const [claim] of text.matchAll(EXPERIENCE))
+      if (!plain(opts.senderBio ?? "").includes(plain(claim))) issues.push({ field, issue: `Claims experience that isn't in your Settings bio: "${claim.trim()}". Remove it unless it's true.` });
     if (!opts.includeBudget && /\$\s?\d|\bbudget\b|\busd\b/i.test(text)) issues.push({ field, issue: "Mentions money although budget is off." });
   }
   if (!opts.channels.includes(r.recommended_channel))

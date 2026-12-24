@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Creator, CreatorPost } from "@/lib/types";
 import { groundAnalysis, type AnalysisResult } from "./analysis";
 import { buildEvidence, filterGrounded } from "./evidence";
-import { availableChannels, lintOutreach, type OutreachResult } from "./outreach";
+import { availableChannels, lintOutreach, outreachSystem, type OutreachResult } from "./outreach";
 
 const creator = {
   platform: "instagram",
@@ -88,6 +88,18 @@ describe("outreach lint", () => {
   it("passes a clean message", () => {
     const obsId = ev.find((e) => e.kind === "post")!.id;
     expect(lintOutreach({ ...base, observation: { ...base.observation, evidence: [obsId] } }, { includeBudget: false, evidence: ev, channels })).toEqual([]);
+  });
+
+  it("flags experience claims that aren't in the sender's bio", () => {
+    const run = (senderBio: string) =>
+      lintOutreach({ ...base, email_body: "I’ve helped a few clinics set up booking. Want to see?" }, { includeBudget: false, evidence: ev, channels, senderBio }).filter((i) => /experience/.test(i.issue));
+    expect(run("I build websites.")).toHaveLength(1);
+    expect(run("I've helped a few clinics set up booking.")).toHaveLength(0);
+  });
+
+  it("writes to a Google Maps business as a business", () => {
+    expect(outreachSystem("google_maps")).toMatch(/local business/);
+    expect(outreachSystem("instagram")).toMatch(/content creator/);
   });
 
   it("flags budget, sales language, bad channel and ungrounded observation", () => {

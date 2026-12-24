@@ -6,6 +6,7 @@ import { AnalysisView } from "@/components/analysis-view";
 import { ConfidenceTag, OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
 import { EvidenceCard } from "@/components/evidence-card";
 import { IdeasCard } from "@/components/ideas-card";
+import { ProposalsCard } from "@/components/proposals-card";
 import { detectOpportunities } from "@/lib/opportunities/rules";
 import { OpportunityCard } from "@/components/opportunity-card";
 import { NativeSelect } from "@/components/native-select";
@@ -20,7 +21,7 @@ import type { AnalysisResult } from "@/lib/ai/analysis";
 import type { Evidence } from "@/lib/ai/evidence";
 import { compact, date, dateTime, pct } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
-import { CREATOR_STATUSES, PLATFORM_LABELS, STATUS_LABELS, type Creator, type CreatorPost, type Message } from "@/lib/types";
+import { CREATOR_STATUSES, PLATFORM_LABELS, STATUS_LABELS, type Creator, type CreatorPost, type Message, type Proposal } from "@/lib/types";
 import { addNote, analyze, markDoNotContact, recordReply, saveCrmFields, updateStatus } from "../../actions";
 
 export default async function CreatorPage({ params }: PageProps<"/creators/[id]">) {
@@ -29,7 +30,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
   const { data: c } = await supabase.from("creators").select("*").eq("id", id).maybeSingle<Creator>();
   if (!c) notFound();
 
-  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }, { data: webPages }, { data: adjustments }, evidence] = await Promise.all([
+  const [{ data: posts }, { data: analysis }, { data: messages }, { data: events }, { data: webPages }, { data: adjustments }, evidence, proposals] = await Promise.all([
     supabase.from("creator_posts").select("*").eq("creator_id", id).order("posted_at", { ascending: false, nullsFirst: false }).limit(30),
     supabase.from("analyses").select("*").eq("creator_id", id).order("created_at", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("messages").select("*").eq("creator_id", id).neq("state", "discarded").order("created_at", { ascending: false }),
@@ -41,6 +42,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
       .select("id, category, factor, signal, excerpt, url, evidence_date, created_by, created_at")
       .eq("creator_id", id)
       .order("created_at", { ascending: false }),
+    supabase.from("proposals").select("*").eq("creator_id", id).order("created_at", { ascending: false }),
   ]);
   const dnc = c.status === "do_not_contact";
   const biz = c.platform === "google_maps";
@@ -266,6 +268,13 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
         </div>
 
         <div className="space-y-6">
+          <ProposalsCard
+            creatorId={c.id}
+            proposals={(proposals.data ?? []) as Proposal[]}
+            unavailable={!!proposals.error}
+            suggestedTitle={ideas[0]?.title}
+            blocked={dnc}
+          />
           <Card>
             <CardHeader>
               <CardTitle className="text-base">CRM</CardTitle>

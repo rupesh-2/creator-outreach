@@ -23,6 +23,11 @@ export function sliceSafe(s: string, start: number, end = s.length): string {
   return s.slice(a, b);
 }
 
+/** Models sometimes write a line break as the two characters "\\n"; turn those into real line breaks. */
+export function unescapeNewlines(s: string): string {
+  return s.replace(/(?:\\r)?\\n/g, "\n");
+}
+
 /** Replace any lone surrogates (from upstream data) with U+FFFD so the text is always valid JSON. */
 export function wellFormed(s: string): string {
   return s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "\uFFFD");

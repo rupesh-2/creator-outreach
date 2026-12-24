@@ -81,10 +81,10 @@ describe("schema", () => {
     const { rows } = await db.query<{ relname: string; relrowsecurity: boolean }>(
       `select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r'`,
     );
-    expect(rows.length).toBe(15);
+    expect(rows.length).toBe(16);
     expect(rows.every((r) => r.relrowsecurity)).toBe(true);
     const { rows: pol } = await db.query(`select tablename from pg_policies where policyname = 'owner_all'`);
-    expect(pol).toHaveLength(15);
+    expect(pol).toHaveLength(16);
   });
 });
 
@@ -158,5 +158,31 @@ describe("0006 lead pipeline migration", () => {
     expect(rows[0].scoring_config).toEqual({});
     await db.query(`update settings set scoring_config = '{"thresholds":{"high":85}}' where owner_id = $1`, [owner]);
     await expect(db.query(`update settings set scoring_config = '[1,2]' where owner_id = $1`, [owner])).rejects.toThrow(/check/);
+  });
+
+  it("proposals validate status/decision consistency; settings carry monthly goals", async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into creators (owner_id, platform, handle, profile_url, data_source) values ($1,'instagram','proposaltest','x','manual') returning id`,
+      [owner],
+    );
+    const c = rows[0].id;
+    await db.query(`insert into proposals (owner_id, creator_id, title, amount_usd) values ($1,$2,'Booking site',800)`, [owner, c]);
+    await expect(db.query(`insert into proposals (owner_id, creator_id, title, amount_usd) values ($1,$2,' ',800)`, [owner, c])).rejects.toThrow(/check/);
+    await expect(db.query(`insert into proposals (owner_id, creator_id, title, amount_usd) values ($1,$2,'x',-1)`, [owner, c])).rejects.toThrow(/check/);
+    // A decided proposal needs decided_at, and only declined ones carry a reason.
+    await expect(db.query(`insert into proposals (owner_id, creator_id, title, amount_usd, status) values ($1,$2,'x',1,'accepted')`, [owner, c])).rejects.toThrow(/check/);
+    await expect(
+      db.query(`insert into proposals (owner_id, creator_id, title, amount_usd, status, decided_at, decline_reason) values ($1,$2,'x',1,'accepted',now(),'why')`, [owner, c]),
+    ).rejects.toThrow(/check/);
+    await db.query(`insert into proposals (owner_id, creator_id, title, amount_usd, status, decided_at, decline_reason) values ($1,$2,'x',1,'declined',now(),'no budget')`, [owner, c]);
+    const { rows: g } = await db.query<{ monthly_client_goal: number; monthly_revenue_goal_usd: string }>(
+      `select monthly_client_goal, monthly_revenue_goal_usd from settings where owner_id = $1`,
+      [owner],
+    );
+    expect(g[0].monthly_client_goal).toBe(2);
+    expect(Number(g[0].monthly_revenue_goal_usd)).toBe(1000);
+    await db.query(`delete from creators where id = $1`, [c]);
+    const { rows: left } = await db.query(`select 1 from proposals where creator_id = $1`, [c]);
+    expect(left).toHaveLength(0);
   });
 });
