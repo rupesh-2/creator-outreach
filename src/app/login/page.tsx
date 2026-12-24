@@ -11,7 +11,7 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-muted/40 p-4">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Creator Outreach</CardTitle>
+          <CardTitle>Outreach</CardTitle>
           <CardDescription>Sign in to your workspace.</CardDescription>
         </CardHeader>
         <CardContent>

@@ -1,4 +1,4 @@
-import { Download, FileDown } from "lucide-react";
+import { Download, FileDown, Plus } from "lucide-react";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
 import { OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
@@ -6,13 +6,13 @@ import { NativeSelect } from "@/components/native-select";
 import { Empty, PageHeader } from "@/components/page-header";
 import { SubmitButton } from "@/components/submit-button";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { env, integrations } from "@/lib/env";
-import { compact, date, pct } from "@/lib/format";
+import { compact, date } from "@/lib/format";
 import { creatorQuery, type CreatorFilters } from "@/lib/services/creator-query";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
@@ -42,9 +42,9 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
 
   return (
     <>
-      <PageHeader title="Lead Discovery" description="Find local businesses on Google Maps and creators on YouTube, then rank them by how much they need software.">
+      <PageHeader title="Discovery" description="Find businesses and creators, then rank them by how much they need software.">
         <ActionForm action={rescoreAll}>
-          <SubmitButton variant="outline" size="sm" pendingText="Rescoring…">
+          <SubmitButton variant="ghost" size="sm" pendingText="Rescoring…">
             Rescore all
           </SubmitButton>
         </ActionForm>
@@ -53,8 +53,13 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
         </Button>
       </PageHeader>
 
-      <Card className="mb-6">
-        <CardContent className="pt-0">
+      <details open={allCount === 0} className="group/search mb-6 rounded-xl border bg-card">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-medium select-none">
+          <Plus className="size-4 transition-transform group-open/search:rotate-45" />
+          Find new leads
+          <span className="font-normal text-muted-foreground">Google Maps, YouTube, CSV or by hand</span>
+        </summary>
+        <div className="border-t px-4 pt-3 pb-4">
           <Tabs defaultValue="maps">
             <TabsList className="h-auto flex-wrap">
               <TabsTrigger value="maps">Google Maps businesses</TabsTrigger>
@@ -182,8 +187,8 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
             </TabsContent>
 
           </Tabs>
-        </CardContent>
-      </Card>
+        </div>
+      </details>
 
       <ContactTabs
         active={f.contact ?? ""}
@@ -195,75 +200,84 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
         ]}
       />
 
-      <form className="mb-3 flex flex-wrap items-end gap-2" method="get">
+      <form className="mb-4 space-y-2" method="get">
         {f.contact && <input type="hidden" name="contact" value={f.contact} />}
-        <Input name="q" defaultValue={f.q} placeholder="Search handle, name, bio, niche…" className="w-64" />
-        <NativeSelect name="platform" defaultValue={f.platform ?? ""}>
-          <option value="">All platforms</option>
-          {PLATFORMS.map((p) => (
-            <option key={p} value={p}>
-              {PLATFORM_LABELS[p]}
-            </option>
-          ))}
-        </NativeSelect>
-        <NativeSelect name="ready" defaultValue={f.ready ?? ""}>
-          <option value="">Any contact info</option>
-          <option value="website">Ready to email: website problem</option>
-          <option value="email">Ready to email: all</option>
-        </NativeSelect>
-        <NativeSelect name="opportunity" defaultValue={f.opportunity ?? ""}>
-          <option value="">All opportunity levels</option>
-          <option value="high">High opportunity (80+)</option>
-          <option value="promising">Promising (65–79)</option>
-          <option value="research">Needs research (50–64)</option>
-          <option value="low">Low (&lt;50)</option>
-          <option value="unscored">Not scored</option>
-        </NativeSelect>
-        <NativeSelect name="priority" defaultValue={f.priority ?? ""}>
-          <option value="">All priorities</option>
-          <option value="high">High (70+)</option>
-          <option value="medium">Medium (55–69)</option>
-          <option value="low">Low (&lt;55)</option>
-          <option value="unscored">Unscored</option>
-        </NativeSelect>
-        <NativeSelect name="country" defaultValue={f.country ?? ""}>
-          <option value="">All countries</option>
-          {targets.length > 0 && <option value="target">In target countries ({targets.join(", ")})</option>}
-          {["US", "AU", "CA", "GB", "NZ"].map((cc) => (
-            <option key={cc} value={cc}>
-              {cc}
-            </option>
-          ))}
-          <option value="unknown">Unknown</option>
-        </NativeSelect>
-        <NativeSelect name="status" defaultValue={f.status ?? ""}>
-          <option value="">All statuses</option>
-          {CREATOR_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {STATUS_LABELS[s]}
-            </option>
-          ))}
-        </NativeSelect>
-        <NativeSelect name="sort" defaultValue={f.sort ?? "score"}>
-          <option value="prospect">Sort: prospect (both scores, ordering only)</option>
-          <option value="opportunity">Sort: software opportunity</option>
-          <option value="score">Sort: creator quality</option>
-          <option value="followers">Sort: followers</option>
-          <option value="views">Sort: median views</option>
-          <option value="engagement">Sort: engagement</option>
-          <option value="last_post">Sort: last post</option>
-          <option value="recent">Sort: recently added</option>
-        </NativeSelect>
-        <NativeSelect name="dir" defaultValue={f.dir ?? "desc"}>
-          <option value="desc">Desc</option>
-          <option value="asc">Asc</option>
-        </NativeSelect>
-        <Button type="submit" variant="secondary" size="sm">
-          Apply
-        </Button>
-        <Link href="/discovery" className="text-sm text-muted-foreground underline">
-          Reset
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input name="q" defaultValue={f.q} placeholder="Search name, niche, bio…" className="w-64" />
+          <NativeSelect name="ready" defaultValue={f.ready ?? ""}>
+            <option value="">Any contact info</option>
+            <option value="website">Ready to email: website problem</option>
+            <option value="email">Ready to email: all</option>
+          </NativeSelect>
+          <NativeSelect name="opportunity" defaultValue={f.opportunity ?? ""}>
+            <option value="">All opportunity levels</option>
+            <option value="high">High opportunity (80+)</option>
+            <option value="promising">Promising (65–79)</option>
+            <option value="research">Needs research (50–64)</option>
+            <option value="low">Low (&lt;50)</option>
+            <option value="unscored">Not scored</option>
+          </NativeSelect>
+          <NativeSelect name="sort" defaultValue={f.sort ?? "score"}>
+            <option value="opportunity">Sort: software opportunity</option>
+            <option value="prospect">Sort: prospect (both scores)</option>
+            <option value="score">Sort: quality / fit</option>
+            <option value="recent">Sort: recently added</option>
+            <option value="followers">Sort: followers</option>
+            <option value="views">Sort: median views</option>
+            <option value="engagement">Sort: engagement</option>
+            <option value="last_post">Sort: last post</option>
+          </NativeSelect>
+          <Button type="submit" variant="secondary" size="sm">
+            Apply
+          </Button>
+          <Link href={f.contact ? `/discovery?contact=${f.contact}` : "/discovery"} className="text-sm text-muted-foreground hover:underline">
+            Reset
+          </Link>
+        </div>
+        <details open={!!(f.platform || f.priority || f.country || f.status || f.dir === "asc")} className="group/more">
+          <summary className="cursor-pointer list-none text-xs text-muted-foreground select-none hover:text-foreground">
+            <span className="mr-1 inline-block transition-transform group-open/more:rotate-90">›</span>More filters
+          </summary>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <NativeSelect name="platform" defaultValue={f.platform ?? ""}>
+              <option value="">All sources</option>
+              {PLATFORMS.map((p) => (
+                <option key={p} value={p}>
+                  {PLATFORM_LABELS[p]}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect name="country" defaultValue={f.country ?? ""}>
+              <option value="">All countries</option>
+              {targets.length > 0 && <option value="target">In target countries ({targets.join(", ")})</option>}
+              {["US", "AU", "CA", "GB", "NZ"].map((cc) => (
+                <option key={cc} value={cc}>
+                  {cc}
+                </option>
+              ))}
+              <option value="unknown">Unknown</option>
+            </NativeSelect>
+            <NativeSelect name="status" defaultValue={f.status ?? ""}>
+              <option value="">All statuses</option>
+              {CREATOR_STATUSES.map((st) => (
+                <option key={st} value={st}>
+                  {STATUS_LABELS[st]}
+                </option>
+              ))}
+            </NativeSelect>
+            <NativeSelect name="priority" defaultValue={f.priority ?? ""}>
+              <option value="">Any quality / fit</option>
+              <option value="high">High (70+)</option>
+              <option value="medium">Medium (55–69)</option>
+              <option value="low">Low (&lt;55)</option>
+              <option value="unscored">Unscored</option>
+            </NativeSelect>
+            <NativeSelect name="dir" defaultValue={f.dir ?? "desc"}>
+              <option value="desc">Highest first</option>
+              <option value="asc">Lowest first</option>
+            </NativeSelect>
+          </div>
+        </details>
       </form>
 
       {creators.length ? (
@@ -286,20 +300,17 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                   <th className="w-8 p-2" />
                   <th className="p-2">Lead</th>
                   <th className="p-2">Country</th>
-                  <th className="p-2 text-right" title="Followers (creators) or Google reviews (businesses)">Followers / reviews</th>
-                  <th className="p-2 text-right" title="Median video views (creators) or Google rating (businesses)">Views / rating</th>
-                  <th className="p-2 text-right">Engagement</th>
-                  <th className="p-2 text-right">Posts/30d</th>
-                  <th className="p-2">Last post</th>
+                  <th className="p-2" title="Google rating and reviews (businesses), or followers and median views (creators)">
+                    Reach
+                  </th>
                   <th className="p-2" title="Software Opportunity Score: evidence of a business with problems software could solve">
                     Opportunity
                   </th>
-                  <th className="p-2" title="Creators: reach, engagement, consistency, niche fit. Businesses: established, well rated, reachable.">
-                    Quality / fit
+                  <th className="p-2" title="Businesses: established, well rated, reachable. Creators: reach, engagement, consistency, niche fit.">
+                    Fit
                   </th>
                   <th className="p-2">Status</th>
                   <th className="p-2">Contacted</th>
-                  <th className="p-2">Source</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -312,10 +323,13 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                       <Link href={`/creators/${c.id}`} className="font-medium hover:underline">
                         {c.platform === "google_maps" ? c.display_name ?? c.handle : `@${c.handle}`}
                       </Link>
-                      <div className="max-w-64 truncate text-xs text-muted-foreground">
-                        {c.platform === "google_maps"
-                          ? [c.niche, c.external_url ? null : "no website", c.business_email ? "✉︎" : null, c.phone ? "☎︎" : null].filter(Boolean).join(" · ")
-                          : `${PLATFORM_LABELS[c.platform]} · ${c.display_name ?? ""} ${c.business_email ? "· ✉︎" : ""}`}
+                      <div className="max-w-72 truncate text-xs text-muted-foreground">
+                        {(c.platform === "google_maps"
+                          ? [c.niche, c.business_email ?? (c.external_url ? "no email yet" : "no website")]
+                          : [PLATFORM_LABELS[c.platform], c.display_name, c.business_email]
+                        )
+                          .filter(Boolean)
+                          .join(" · ")}
                       </div>
                     </td>
                     <td className="p-2 text-xs whitespace-nowrap" title={c.country ? `${LOCATION_CONFIDENCE_LABELS[c.location_confidence ?? "possible"]}: ${c.country_evidence ?? "no detail"}` : "No location signal"}>
@@ -328,11 +342,21 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                         <span className="text-muted-foreground">{c.language === "en" ? "? · EN" : c.language === "other" ? "? · non-EN" : "?"}</span>
                       )}
                     </td>
-                    <td className="p-2 text-right tabular-nums">{c.platform === "google_maps" ? `${compact(c.review_count)} rev.` : compact(c.followers)}</td>
-                    <td className="p-2 text-right tabular-nums">{c.platform === "google_maps" ? (c.rating != null ? `${Number(c.rating).toFixed(1)}★` : "—") : compact(c.median_views)}</td>
-                    <td className="p-2 text-right tabular-nums">{pct(c.engagement_rate)}</td>
-                    <td className="p-2 text-right tabular-nums">{c.posts_last_30d ?? "—"}</td>
-                    <td className="p-2 whitespace-nowrap">{date(c.last_posted_at)}</td>
+                    <td className="p-2 text-xs whitespace-nowrap tabular-nums">
+                      {c.platform === "google_maps" ? (
+                        c.rating != null ? (
+                          <>
+                            {Number(c.rating).toFixed(1)}★ <span className="text-muted-foreground">· {compact(c.review_count)} reviews</span>
+                          </>
+                        ) : (
+                          <span className="text-muted-foreground">no rating</span>
+                        )
+                      ) : (
+                        <>
+                          {compact(c.followers)} <span className="text-muted-foreground">followers · {compact(c.median_views)} views</span>
+                        </>
+                      )}
+                    </td>
                     <td className="p-2">
                       <OpportunityBadge priority={c.opportunity_priority} score={c.opportunity_score} />
                     </td>
@@ -349,7 +373,6 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                         <span className="text-muted-foreground">Not yet</span>
                       )}
                     </td>
-                    <td className="p-2 text-xs text-muted-foreground">{c.data_source}</td>
                   </tr>
                 ))}
               </tbody>

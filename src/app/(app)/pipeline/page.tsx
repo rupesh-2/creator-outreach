@@ -38,8 +38,8 @@ export default async function PipelinePage({ searchParams }: PageProps<"/pipelin
 
   return (
     <>
-      <PageHeader title="CRM / Pipeline" description="Every relationship by stage. Change a stage from the card.">
-        <Link href={all ? "/pipeline" : "/pipeline?all=1"} className="text-sm underline">
+      <PageHeader title="Pipeline" description="Every lead by stage. Change a stage from its card.">
+        <Link href={all ? "/pipeline" : "/pipeline?all=1"} className="text-sm text-muted-foreground hover:underline">
           {all ? "Hide discovered / research pending" : "Show all stages"}
         </Link>
       </PageHeader>

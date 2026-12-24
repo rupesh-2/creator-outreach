@@ -47,8 +47,8 @@ export default async function InboxPage() {
         title="Outreach Inbox"
         description={
           canEmail
-            ? "Approved messages waiting to be sent. Approved emails go out automatically about 30 seconds after approval. DMs are sent by you on the platform, then marked sent here."
-            : "Approved messages waiting to be sent. You send everything yourself: open an email in your mail app (or copy it), send DMs on the platform, then mark each one sent here."
+            ? "Approved messages. Emails go out automatically about 30 seconds after you approve them."
+            : "Approved messages. Open each email in your mail app (or copy it), send it, then mark it sent here."
         }
       />
       <h2 className="mb-3 text-sm font-semibold">Ready to send ({queue.length})</h2>

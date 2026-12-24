@@ -92,7 +92,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
 
     return (
       <>
-        <PageHeader title="Message Generator" description="Pick a lead to draft and review personalised outreach. The AI checks every draft; you decide what gets sent.">
+        <PageHeader title="Message Generator" description="Draft outreach for a lead. The AI checks every draft; you decide what gets sent.">
           {aiOn && !contacted && unchecked > 0 && (
             <ActionForm action={reviewAllDrafts}>
               <SubmitButton size="sm" variant="outline" pendingText="Queuing…">

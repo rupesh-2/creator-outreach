@@ -33,7 +33,7 @@ export default async function ActivityPage({ searchParams }: PageProps<"/activit
 
   return (
     <>
-      <PageHeader title="Activity" description="What the app is doing in the background: lead searches, website research, AI analysis, AI draft checks and sent emails.">
+      <PageHeader title="Activity" description="Background work: lead searches, website research, AI analysis and checks, sent emails.">
         <ActionForm action={processQueue}>
           <SubmitButton size="sm" variant="outline" pendingText="Processing…">
             Process queue now

@@ -20,10 +20,10 @@ export default async function AnalysisPage() {
 
   return (
     <>
-      <PageHeader title="AI Analysis" description="Grounded analysis of niche, themes, problems and collaboration angles. Every claim cites collected evidence.">
+      <PageHeader title="AI Analysis" description="AI reads each lead's data and suggests problems and software ideas, each cited to evidence.">
         <ActionForm action={processQueue}>
           <SubmitButton variant="outline" size="sm" pendingText="Processing…">
-            Process job queue
+            Process queue now
           </SubmitButton>
         </ActionForm>
       </PageHeader>

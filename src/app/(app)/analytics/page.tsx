@@ -47,7 +47,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
 
   return (
     <>
-      <PageHeader title="Analytics" description="Funnel counts are distinct creators discovered in the selected range.">
+      <PageHeader title="Analytics" description="How leads found in the selected range moved from discovered to won.">
         <form className="flex gap-1">
           {[
             ["7", "7d"],

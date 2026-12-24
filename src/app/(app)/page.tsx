@@ -37,7 +37,7 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <PageHeader title="Overview" description="Discovery → qualification → conversation → partnership." />
+      <PageHeader title="Overview" description="Your leads, drafts and follow-ups at a glance." />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Discovered" value={compact(f.discovered)} hint={`${todayCount ?? 0} today · target 50`} />
         <Stat label="Qualified" value={compact(f.qualified)} hint="Score ≥ 55" />

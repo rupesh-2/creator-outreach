@@ -29,8 +29,8 @@ export default async function FollowUpsPage() {
   return (
     <>
       <PageHeader
-        title="Follow-up Management"
-        description="Sending a message schedules a follow-up 5 days later. Logging a reply clears it. One polite follow-up is usually enough."
+        title="Follow-ups"
+        description="Leads due a follow-up. Sending schedules one 5 days later; logging a reply clears it."
       />
       <Section title={`Due now (${due.length})`} rows={due} today={today} />
       <div className="h-8" />

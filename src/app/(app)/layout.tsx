@@ -14,8 +14,8 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <div className="flex min-h-screen flex-col md:flex-row">
       <aside className="border-b bg-muted/30 p-3 md:sticky md:top-0 md:h-screen md:w-60 md:shrink-0 md:border-r md:border-b-0">
-        <div className="mb-4 hidden px-3 pt-2 md:block">
-          <div className="text-sm font-semibold">Creator Outreach</div>
+        <div className="mb-6 hidden px-3 pt-2 md:block">
+          <div className="text-sm font-semibold">Outreach</div>
           <Suspense fallback={<div className="h-4" />}>
             <UserEmail />
           </Suspense>

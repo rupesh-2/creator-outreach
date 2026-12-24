@@ -7,8 +7,8 @@ const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Creator Outreach",
-  description: "Discover, qualify and start genuine conversations with micro-creators.",
+  title: "Outreach",
+  description: "Find businesses and creators who need software, and start genuine conversations.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

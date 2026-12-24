@@ -37,7 +37,7 @@ export default async function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings & Integrations" />
+      <PageHeader title="Settings" description="Your sender details, scoring, AI and integrations." />
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
         <div className="space-y-6">
         <Card>
