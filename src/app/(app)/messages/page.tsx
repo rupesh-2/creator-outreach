@@ -14,9 +14,9 @@ import type { Evidence } from "@/lib/ai/evidence";
 import { BUDGET_RANGE, type LintIssue } from "@/lib/ai/outreach";
 import { modes } from "@/lib/modes";
 import { detectOpportunities } from "@/lib/opportunities/rules";
-import { compact } from "@/lib/format";
+import { compact, date } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
-import type { Creator, Message } from "@/lib/types";
+import { ACTIVE_STATUSES, PRE_CONTACT_STATUSES, type Creator, type Message } from "@/lib/types";
 import { approve, discard, generate, saveDraft } from "../actions";
 
 const LIMITS: Record<string, number> = { instagram_dm: 450, tiktok_dm: 450, linkedin_message: 450, x_dm: 450, follow_up: 300 };
@@ -44,21 +44,52 @@ interface Meta {
 }
 
 export default async function MessagesPage({ searchParams }: PageProps<"/messages">) {
-  const { creator: creatorId } = (await searchParams) as { creator?: string };
+  const { creator: creatorId, view } = (await searchParams) as { creator?: string; view?: string };
   const { supabase } = await requireUser();
 
   if (!creatorId) {
-    const { data } = await supabase
-      .from("creators")
-      .select("*")
-      .in("status", ["ready_for_review", "qualified", "research_pending", "opportunity_identified"])
-      .order("status", { ascending: false })
-      .order("score", { ascending: false })
-      .limit(100);
-    const list = (data ?? []) as Creator[];
+    const contacted = view === "contacted";
+    const TODO_STATUSES = PRE_CONTACT_STATUSES.filter((st) => st !== "discovered");
+    const todoQuery = (cols: string, head = false) =>
+      supabase.from("creators").select(cols, { count: "exact", head }).in("status", TODO_STATUSES).is("last_contacted_at", null);
+    const doneQuery = (cols: string, head = false) =>
+      supabase.from("creators").select(cols, { count: "exact", head }).or(`last_contacted_at.not.is.null,status.in.(${[...ACTIVE_STATUSES, "won", "lost"].join(",")})`);
+    const [{ data }, { count: todoCount }, { count: doneCount }] = await Promise.all([
+      contacted
+        ? doneQuery("*").order("last_contacted_at", { ascending: false, nullsFirst: false }).limit(100)
+        : todoQuery("*").order("status", { ascending: false }).order("score", { ascending: false }).limit(100),
+      todoQuery("id", true),
+      doneQuery("id", true),
+    ]);
+    const list = (data ?? []) as unknown as Creator[];
+    const { data: msgRows } = list.length
+      ? await supabase.from("messages").select("creator_id, state, sent_at").in("creator_id", list.map((c) => c.id)).in("state", ["draft", "approved", "sent"])
+      : { data: [] };
+    const outreach = new Map<string, OutreachState>();
+    for (const m of (msgRows ?? []) as { creator_id: string; state: "draft" | "approved" | "sent"; sent_at: string | null }[]) {
+      const prev = outreach.get(m.creator_id);
+      const rank = { draft: 0, approved: 1, sent: 2 };
+      if (!prev || rank[m.state] > rank[prev.state] || (m.state === "sent" && (m.sent_at ?? "") > (prev.sentAt ?? "")))
+        outreach.set(m.creator_id, { state: m.state, sentAt: m.sent_at });
+    }
     return (
       <>
         <PageHeader title="Message Generator" description="Pick a lead to draft and review personalised outreach. Template drafts are free and need no AI." />
+        <div className="mb-3 inline-flex rounded-lg border bg-muted/40 p-1 text-sm">
+          {[
+            { href: "/messages", label: "To contact", count: todoCount ?? 0, on: !contacted },
+            { href: "/messages?view=contacted", label: "Contacted", count: doneCount ?? 0, on: contacted },
+          ].map((t) => (
+            <Link
+              key={t.href}
+              href={t.href}
+              className={`flex items-center gap-2 rounded-md px-3 py-1.5 transition-colors ${t.on ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {t.label}
+              <span className="rounded-full bg-muted-foreground/15 px-1.5 text-[11px] tabular-nums">{t.count}</span>
+            </Link>
+          ))}
+        </div>
         {list.length ? (
           <div className="overflow-hidden rounded-xl border">
             <ul className="divide-y">
@@ -72,6 +103,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
                         {detectOpportunities(c.opportunity_breakdown)[0] && <> · idea: {detectOpportunities(c.opportunity_breakdown)[0].title}</>}
                       </div>
                     </div>
+                    <OutreachTag state={outreach.get(c.id)} lastContactedAt={c.last_contacted_at} />
                     <StatusBadge status={c.status} />
                     <PriorityBadge priority={c.priority} score={c.score} />
                   </Link>
@@ -80,7 +112,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             </ul>
           </div>
         ) : (
-          <Empty>No leads in research, qualified or ready-for-review stages yet.</Empty>
+          <Empty>{contacted ? "You haven't contacted anyone yet. Leads move here once a message is marked sent." : "No leads left to contact in research, qualified or ready-for-review stages."}</Empty>
         )}
       </>
     );
@@ -333,4 +365,19 @@ function Refs({ ids, ev }: { ids: string[]; ev: Map<string, Evidence> }) {
       ))}
     </>
   );
+}
+
+type OutreachState = { state: "draft" | "approved" | "sent"; sentAt: string | null };
+
+/** Where outreach to this lead stands: sent (with date), approved but not sent, drafted, or nothing yet. */
+function OutreachTag({ state, lastContactedAt }: { state?: OutreachState; lastContactedAt: string | null }) {
+  const sentAt = state?.state === "sent" ? (state.sentAt ?? lastContactedAt) : lastContactedAt;
+  const [label, tone] = sentAt
+    ? [`✓ Sent ${date(sentAt)}`, "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"]
+    : state?.state === "approved"
+      ? ["Approved · not sent", "bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"]
+      : state?.state === "draft"
+        ? ["Draft ready · not sent", "bg-muted text-foreground"]
+        : ["Not contacted", "border text-muted-foreground"];
+  return <span className={`inline-flex rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${tone}`}>{label}</span>;
 }
