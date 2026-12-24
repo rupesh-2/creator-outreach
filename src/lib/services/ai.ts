@@ -4,12 +4,13 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { ANALYSIS_SYSTEM, AnalysisSchema, buildAnalysisPrompt, groundAnalysis, type AnalysisResult } from "@/lib/ai/analysis";
 import { buildEvidence, type Evidence } from "@/lib/ai/evidence";
 import { OutreachSchema, availableChannels, buildOutreachPrompt, fallbackChannel, lintOutreach, outreachSystem } from "@/lib/ai/outreach";
+import { REVIEW_SYSTEM, ReviewSchema, buildReviewPrompt, combineReview, type StoredReview } from "@/lib/ai/review";
 import { generateJson } from "@/lib/llm";
 import { modes } from "@/lib/modes";
 import { unescapeNewlines } from "@/lib/text";
 import { detectOpportunities } from "@/lib/opportunities/rules";
 import { buildTemplateOutreach } from "@/lib/outreach/template";
-import type { Creator, CreatorPost, MessageChannel } from "@/lib/types";
+import type { Creator, CreatorPost, Message, MessageChannel } from "@/lib/types";
 import { advanceStatus, rescoreCreator } from "./creators";
 import { getSettings } from "./settings";
 
@@ -119,6 +120,7 @@ export async function generateTemplateOutreach(db: SupabaseClient, ownerId: stri
   const { error } = await db.from("messages").insert(rows);
   if (error) throw error;
   await advanceStatus(db, ownerId, creatorId, "ready_for_review");
+  await queueReview(db, ownerId, creatorId, batch);
   return { batchId: batch, issues, opportunity: opportunity.title };
 }
 
@@ -180,5 +182,98 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
   const { error } = await db.from("messages").insert(rows);
   if (error) throw error;
   await advanceStatus(db, ownerId, creatorId, "ready_for_review");
+  await queueReview(db, ownerId, creatorId, batch);
   return { batchId: batch, issues };
 }
+
+/** Queue the AI review of a new draft batch (a job, so a busy free provider never blocks drafting). */
+export async function queueReview(db: SupabaseClient, ownerId: string, creatorId: string, batchId?: string) {
+  if (modes().ai === "disabled") return false;
+  const { error } = await db.from("jobs").insert({ owner_id: ownerId, type: "review", payload: { creatorId, ...(batchId ? { batchId } : {}) } });
+  if (error) throw error;
+  return true;
+}
+
+/**
+ * AI review of the latest draft batch: checks the first email and its follow-up against the evidence and the
+ * outreach rules, re-runs the rule-based lint on the current text, and stores the verdict as meta.review on
+ * every message of the batch. Never approves or sends anything.
+ */
+export async function reviewDrafts(db: SupabaseClient, ownerId: string, creatorId: string) {
+  const settings = await getSettings(db, ownerId);
+  const { creator } = await loadCreator(db, ownerId, creatorId);
+  const { data: rows } = await db
+    .from("messages")
+    .select("*")
+    .eq("creator_id", creatorId)
+    .eq("owner_id", ownerId)
+    .eq("state", "draft")
+    .order("created_at", { ascending: false });
+  const drafts = (rows ?? []) as (Message & { meta?: Record<string, unknown> })[];
+  const batchId = drafts[0]?.batch_id;
+  const batch = drafts.filter((m) => m.batch_id === batchId);
+  const email = batch.find((m) => m.kind === "initial" && m.channel === "email");
+  if (!email) return { skipped: "no email draft to review" };
+  const followUp = batch.find((m) => m.kind === "follow_up") ?? null;
+  const meta = (email.meta ?? {}) as { evidence?: Evidence[]; observation?: OutreachResultLite["observation"]; options?: { includeBudget?: boolean } };
+
+  let evidence = meta.evidence ?? [];
+  if (!evidence.length) {
+    const { data: analysis } = await db.from("analyses").select("evidence").eq("creator_id", creatorId).eq("owner_id", ownerId).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    evidence = (analysis?.evidence ?? []) as Evidence[];
+  }
+  const includeBudget = !!meta.options?.includeBudget;
+  const recipient =
+    creator.platform === "google_maps"
+      ? `local business "${creator.display_name ?? creator.handle}"${creator.niche ? `, ${creator.niche}` : ""}${creator.address ? `, ${creator.address}` : ""}`
+      : `${creator.platform} creator @${creator.handle}${creator.display_name ? ` (${creator.display_name})` : ""}`;
+
+  const { data, model } = await generateJson({
+    db,
+    ownerId,
+    task: "review",
+    provider: settings.llm_provider,
+    model: modelFor(settings.llm_provider, settings.outreach_model),
+    system: REVIEW_SYSTEM,
+    prompt: buildReviewPrompt({
+      recipient,
+      evidence,
+      senderName: settings.sender_name,
+      senderBio: settings.sender_bio,
+      includeBudget,
+      subject: email.subject,
+      body: email.body,
+      followUp: followUp?.body ?? null,
+    }),
+    schema: ReviewSchema,
+    schemaName: "outreach_review",
+    maxTokens: 2000,
+    effort: "low",
+  });
+
+  const lint = lintOutreach(
+    {
+      observation: meta.observation ?? { text: "", evidence: evidence.slice(0, 1).map((e) => e.id) },
+      why_good_candidate: { text: "", evidence: [] },
+      instagram_dm: "",
+      tiktok_dm: "",
+      email_subject: email.subject ?? "",
+      email_body: email.body,
+      follow_up: followUp?.body ?? "",
+      recommended_channel: "email",
+      channel_reason: "",
+    },
+    { includeBudget, evidence, channels: ["email"], senderBio: settings.sender_bio },
+  );
+  const review: StoredReview = {
+    ...combineReview(data, lint),
+    reviewed_at: new Date().toISOString(),
+    model,
+    checked: { subject: email.subject, body: email.body, follow_up: followUp?.body ?? null },
+  };
+  for (const m of batch)
+    await db.from("messages").update({ meta: { ...(m.meta ?? {}), review } }).eq("id", m.id).eq("owner_id", ownerId).eq("state", "draft");
+  return { verdict: review.verdict, problems: review.problems.length };
+}
+
+type OutreachResultLite = { observation: { text: string; evidence: string[] } };

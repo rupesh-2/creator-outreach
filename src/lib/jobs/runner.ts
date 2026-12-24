@@ -17,7 +17,7 @@ import {
   youtubeSearchInput,
 } from "@/lib/ingestion/apify";
 import { inTargetRegion } from "@/lib/ingestion/region";
-import { analyzeCreator, generateOutreach, type OutreachOptions } from "@/lib/services/ai";
+import { analyzeCreator, generateOutreach, reviewDrafts, type OutreachOptions } from "@/lib/services/ai";
 import { rescoreCreator, upsertCreators, type ImportSummary } from "@/lib/services/creators";
 import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
 import { fetchCreatorWeb } from "@/lib/services/opportunity";
@@ -35,7 +35,8 @@ export type JobType =
   | "analyze"
   | "outreach"
   | "send_email"
-  | "fetch_web";
+  | "fetch_web"
+  | "review";
 
 const APIFY_JOBS: JobType[] = ["apify_profiles", "apify_hashtag", "apify_maps", "apify_youtube_search", "apify_youtube_channels"];
 
@@ -175,6 +176,8 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
     }
     case "outreach":
       return generateOutreach(db, owner, String(p.creatorId), p.options as unknown as OutreachOptions);
+    case "review":
+      return reviewDrafts(db, owner, String(p.creatorId));
     case "fetch_web": {
       const creatorId = String(p.creatorId);
       const web = await fetchCreatorWeb(db, owner, creatorId, { force: !!p.force });

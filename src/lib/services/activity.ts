@@ -8,7 +8,7 @@ export type StepState =
 
 export interface JobRow {
   id: string;
-  type: "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web";
+  type: "apify_profiles" | "apify_hashtag" | "analyze" | "outreach" | "send_email" | "fetch_web" | "review";
   status: JobStatus;
   payload: Record<string, unknown>;
   result: Record<string, unknown> | null;
@@ -84,7 +84,7 @@ export async function getActivity(db: SupabaseClient): Promise<Activity> {
     if (j.type === "apify_profiles")
       for (const id of (j.result?.ids as string[] | undefined) ?? [])
         creatorIds.add(id);
-    if (j.type === "analyze" || j.type === "outreach" || j.type === "send_email" || j.type === "fetch_web")
+    if (j.type === "analyze" || j.type === "outreach" || j.type === "send_email" || j.type === "fetch_web" || j.type === "review")
       creatorIds.add(String(j.payload.creatorId));
   }
   const creatorsById = new Map<string, RunCreator>();
@@ -514,6 +514,10 @@ function manualRuns(jobs: JobRow[], creators: Map<string, RunCreator>): Run[] {
       step.label = "Research website";
       step.detail = step.detail.replace("analysed", "researched");
     }
+    if (type === "review") {
+      step.label = "AI check drafts";
+      step.detail = step.detail.replace("analysed", "checked");
+    }
     if (type === "send_email") {
       step.label = "Send email";
       step.detail = step.detail.replace("analysed", "sent");
@@ -533,7 +537,7 @@ function manualRuns(jobs: JobRow[], creators: Map<string, RunCreator>): Run[] {
       .filter((c): c is RunCreator => !!c);
     return finalize({
       id: g[0].id,
-      title: `${type === "outreach" ? "Outreach drafts" : type === "send_email" ? "Email sends" : type === "fetch_web" ? "Website research" : "AI analysis"} for ${g.length} creator${g.length === 1 ? "" : "s"}`,
+      title: `${type === "outreach" ? "Outreach drafts" : type === "send_email" ? "Email sends" : type === "fetch_web" ? "Website research" : type === "review" ? "AI draft check" : "AI analysis"} for ${g.length} creator${g.length === 1 ? "" : "s"}`,
       platform: null,
       createdAt: g[g.length - 1].created_at,
       state: "pending",

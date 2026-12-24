@@ -1,7 +1,7 @@
 import { AlertTriangle, Star } from "lucide-react";
 import Link from "next/link";
 import { ActionForm } from "@/components/action-form";
-import { PriorityBadge, StatusBadge } from "@/components/badges";
+import { OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
 import { MessageEditor } from "@/components/message-editor";
 import { NativeSelect } from "@/components/native-select";
 import { Empty, PageHeader } from "@/components/page-header";
@@ -12,12 +12,13 @@ import { Textarea } from "@/components/ui/textarea";
 import type { AnalysisResult } from "@/lib/ai/analysis";
 import type { Evidence } from "@/lib/ai/evidence";
 import { BUDGET_RANGE, type LintIssue } from "@/lib/ai/outreach";
+import { reviewState, type ReviewState, type StoredReview } from "@/lib/ai/review";
 import { modes } from "@/lib/modes";
 import { detectOpportunities } from "@/lib/opportunities/rules";
-import { compact, date } from "@/lib/format";
+import { compact, date, dateTime } from "@/lib/format";
 import { requireUser } from "@/lib/supabase/server";
 import { ACTIVE_STATUSES, PRE_CONTACT_STATUSES, type Creator, type Message } from "@/lib/types";
-import { approve, discard, generate, saveDraft } from "../actions";
+import { approve, bulkAnalyze, discard, generate, reviewAllDrafts, reviewNow, saveDraft } from "../actions";
 
 const LIMITS: Record<string, number> = { instagram_dm: 450, tiktok_dm: 450, linkedin_message: 450, x_dm: 450, follow_up: 300 };
 const TITLES: Record<string, string> = {
@@ -41,6 +42,7 @@ interface Meta {
   why_good_candidate?: { text: string; evidence: string[] };
   channel_reason?: string;
   issues?: LintIssue[];
+  review?: StoredReview;
 }
 
 export default async function MessagesPage({ searchParams }: PageProps<"/messages">) {
@@ -50,32 +52,56 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   if (!creatorId) {
     const contacted = view === "contacted";
     const TODO_STATUSES = PRE_CONTACT_STATUSES.filter((st) => st !== "discovered");
-    const todoQuery = (cols: string, head = false) =>
-      supabase.from("creators").select(cols, { count: "exact", head }).in("status", TODO_STATUSES).is("last_contacted_at", null);
-    const doneQuery = (cols: string, head = false) =>
-      supabase.from("creators").select(cols, { count: "exact", head }).or(`last_contacted_at.not.is.null,status.in.(${[...ACTIVE_STATUSES, "won", "lost"].join(",")})`);
-    const [{ data }, { count: todoCount }, { count: doneCount }] = await Promise.all([
+    const CONTACTED_OR = `last_contacted_at.not.is.null,status.in.(${[...ACTIVE_STATUSES, "won", "lost"].join(",")})`;
+    const todo = (cols: string, head = false) =>
+      supabase.from("creators").select(cols, { count: "exact", head }).in("status", TODO_STATUSES).is("last_contacted_at", null).not("business_email", "is", null);
+    // No email yet, but a real software opportunity: worth finding a way to reach them. Includes leads not yet researched.
+    const research = (cols: string, head = false) =>
+      supabase
+        .from("creators")
+        .select(cols, { count: "exact", head })
+        .in("status", PRE_CONTACT_STATUSES)
+        .is("last_contacted_at", null)
+        .is("business_email", null)
+        .gte("opportunity_score", 50);
+    const done = (cols: string, head = false) => supabase.from("creators").select(cols, { count: "exact", head }).or(CONTACTED_OR);
+    const [{ data }, { data: researchData }, { count: todoCount }, { count: researchCount }, { count: doneCount }] = await Promise.all([
       contacted
-        ? doneQuery("*").order("last_contacted_at", { ascending: false, nullsFirst: false }).limit(100)
-        : todoQuery("*").order("status", { ascending: false }).order("score", { ascending: false }).limit(100),
-      todoQuery("id", true),
-      doneQuery("id", true),
+        ? done("*").order("last_contacted_at", { ascending: false, nullsFirst: false }).limit(100)
+        : todo("*").order("score", { ascending: false, nullsFirst: false }).limit(100),
+      contacted ? Promise.resolve({ data: [] }) : research("*").order("opportunity_score", { ascending: false }).limit(50),
+      todo("id", true),
+      research("id", true),
+      done("id", true),
     ]);
     const list = (data ?? []) as unknown as Creator[];
+    const toResearch = (researchData ?? []) as unknown as Creator[];
     const { data: msgRows } = list.length
-      ? await supabase.from("messages").select("creator_id, state, sent_at").in("creator_id", list.map((c) => c.id)).in("state", ["draft", "approved", "sent"])
+      ? await supabase
+          .from("messages")
+          .select("creator_id, state, kind, channel, subject, body, sent_at, review:meta->review")
+          .in("creator_id", list.map((c) => c.id))
+          .in("state", ["draft", "approved", "sent"])
       : { data: [] };
-    const outreach = new Map<string, OutreachState>();
-    for (const m of (msgRows ?? []) as { creator_id: string; state: "draft" | "approved" | "sent"; sent_at: string | null }[]) {
-      const prev = outreach.get(m.creator_id);
-      const rank = { draft: 0, approved: 1, sent: 2 };
-      if (!prev || rank[m.state] > rank[prev.state] || (m.state === "sent" && (m.sent_at ?? "") > (prev.sentAt ?? "")))
-        outreach.set(m.creator_id, { state: m.state, sentAt: m.sent_at });
-    }
+    const outreach = outreachByLead((msgRows ?? []) as unknown as MsgRow[]);
+    const RANK: Record<string, number> = { ok: 0, edited: 1, pending: 2, needs_changes: 3, approved: 4, none: 5, sent: 6 };
+    const rank = (o?: Outreach) => RANK[o ? (o.state === "draft" ? o.review : o.state) : "none"];
+    if (!contacted) list.sort((a, b) => rank(outreach.get(a.id)) - rank(outreach.get(b.id)));
+    const aiOn = modes().ai !== "disabled";
+    const unchecked = list.filter((c) => ["pending", "edited"].includes(outreach.get(c.id)?.review ?? "")).length;
+
     return (
       <>
-        <PageHeader title="Message Generator" description="Pick a lead to draft and review personalised outreach. Template drafts are free and need no AI." />
-        <div className="mb-3 inline-flex rounded-lg border bg-muted/40 p-1 text-sm">
+        <PageHeader title="Message Generator" description="Pick a lead to draft and review personalised outreach. The AI checks every draft; you decide what gets sent.">
+          {aiOn && !contacted && unchecked > 0 && (
+            <ActionForm action={reviewAllDrafts}>
+              <SubmitButton size="sm" variant="outline" pendingText="Queuing…">
+                AI-check {unchecked} unchecked draft{unchecked === 1 ? "" : "s"}
+              </SubmitButton>
+            </ActionForm>
+          )}
+        </PageHeader>
+        <div className="mb-4 inline-flex rounded-lg border bg-muted/40 p-1 text-sm">
           {[
             { href: "/messages", label: "To contact", count: todoCount ?? 0, on: !contacted },
             { href: "/messages?view=contacted", label: "Contacted", count: doneCount ?? 0, on: contacted },
@@ -90,6 +116,8 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             </Link>
           ))}
         </div>
+
+        {!contacted && <h2 className="mb-2 text-sm font-semibold">Ready to contact · has an email ({todoCount ?? 0})</h2>}
         {list.length ? (
           <div className="overflow-hidden rounded-xl border">
             <ul className="divide-y">
@@ -97,13 +125,14 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
                 <li key={c.id}>
                   <Link href={`/messages?creator=${c.id}`} className="flex items-center gap-3 p-3 hover:bg-muted/40">
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium">{c.platform === "google_maps" ? (c.display_name ?? c.handle) : `@${c.handle}`}</div>
+                      <div className="font-medium">{leadName(c)}</div>
                       <div className="text-xs text-muted-foreground">
-                        {c.platform === "google_maps" ? "Google Maps" : `${c.platform} · ${compact(c.followers)} followers`} {c.business_email ? "· has business email" : ""}
+                        {c.platform === "google_maps" ? "Google Maps" : `${c.platform} · ${compact(c.followers)} followers`} {c.business_email ? `· ${c.business_email}` : ""}
                         {detectOpportunities(c.opportunity_breakdown)[0] && <> · idea: {detectOpportunities(c.opportunity_breakdown)[0].title}</>}
                       </div>
+                      {outreach.get(c.id)?.summary && <div className="mt-0.5 text-xs text-muted-foreground italic">AI: {outreach.get(c.id)!.summary}</div>}
                     </div>
-                    <OutreachTag state={outreach.get(c.id)} lastContactedAt={c.last_contacted_at} />
+                    <OutreachTag o={outreach.get(c.id)} lastContactedAt={c.last_contacted_at} />
                     <StatusBadge status={c.status} />
                     <PriorityBadge priority={c.priority} score={c.score} />
                   </Link>
@@ -112,7 +141,54 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             </ul>
           </div>
         ) : (
-          <Empty>{contacted ? "You haven't contacted anyone yet. Leads move here once a message is marked sent." : "No leads left to contact in research, qualified or ready-for-review stages."}</Empty>
+          <Empty>{contacted ? "You haven't contacted anyone yet. Leads move here once a message is marked sent." : "No leads with an email left to contact."}</Empty>
+        )}
+
+        {!contacted && (
+          <section className="mt-8">
+            <h2 className="text-sm font-semibold">Needs contact info · worth researching ({researchCount ?? 0})</h2>
+            <p className="mb-2 text-xs text-muted-foreground">
+              No email found yet, but a software opportunity of 50 or more. Research their website to look for an email, or call them. Leads that get an email move up to &ldquo;Ready to contact&rdquo;.
+            </p>
+            {toResearch.length ? (
+              <ActionForm action={bulkAnalyze}>
+                <div className="overflow-hidden rounded-xl border">
+                  <ul className="divide-y">
+                    {toResearch.map((c) => (
+                      <li key={c.id} className="flex items-center gap-3 p-3">
+                        <input type="checkbox" name="ids" value={c.id} defaultChecked={!!c.external_url} disabled={!c.external_url} aria-label={`Select ${leadName(c)}`} />
+                        <div className="min-w-0 flex-1">
+                          <Link href={`/creators/${c.id}`} className="font-medium hover:underline">
+                            {leadName(c)}
+                          </Link>
+                          <div className="text-xs text-muted-foreground">
+                            {[
+                              c.platform === "google_maps" ? c.niche ?? "Google Maps" : `${c.platform} · ${compact(c.followers)} followers`,
+                              c.external_url ? "has website" : "no website: research can't find an email",
+                              c.phone ? `☎︎ ${c.phone}` : null,
+                              detectOpportunities(c.opportunity_breakdown)[0] ? `idea: ${detectOpportunities(c.opportunity_breakdown)[0].title}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </div>
+                        </div>
+                        <StatusBadge status={c.status} />
+                        <OpportunityBadge priority={c.opportunity_priority} score={c.opportunity_score} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="mt-2 flex items-center gap-3">
+                  <SubmitButton size="sm" variant="outline" name="do" value="research" pendingText="Queuing…">
+                    Research websites for selected
+                  </SubmitButton>
+                  <span className="text-xs text-muted-foreground">Reads their website for an email address. Free, no AI used.</span>
+                </div>
+              </ActionForm>
+            ) : (
+              <Empty>Every promising lead already has an email.</Empty>
+            )}
+          </section>
         )}
       </>
     );
@@ -134,6 +210,9 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
   const aiOn = modes().ai !== "disabled";
   const blocked = c.status === "do_not_contact" || c.status === "lost";
   const order = ["instagram_dm", "tiktok_dm", "email"];
+  const draftEmail = batch.find((m) => m.state === "draft" && m.kind === "initial" && m.channel === "email");
+  const draftFollow = batch.find((m) => m.state === "draft" && m.kind === "follow_up");
+  const review = draftEmail ? reviewState(meta.review, { subject: draftEmail.subject, body: draftEmail.body, followUp: draftFollow?.body ?? null }) : null;
   const sorted = [...batch].sort((a, b) => (a.kind === b.kind ? order.indexOf(a.channel) - order.indexOf(b.channel) : a.kind === "initial" ? -1 : 1));
 
   return (
@@ -259,6 +338,7 @@ export default async function MessagesPage({ searchParams }: PageProps<"/message
             <Empty>No drafts yet.</Empty>
           ) : (
             <>
+              {review && <AiReviewCard state={review} review={meta.review} creatorId={c.id} aiOn={aiOn} />}
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base">
@@ -367,17 +447,93 @@ function Refs({ ids, ev }: { ids: string[]; ev: Map<string, Evidence> }) {
   );
 }
 
-type OutreachState = { state: "draft" | "approved" | "sent"; sentAt: string | null };
+const leadName = (c: Creator) => (c.platform === "google_maps" ? (c.display_name ?? c.handle) : `@${c.handle}`);
 
-/** Where outreach to this lead stands: sent (with date), approved but not sent, drafted, or nothing yet. */
-function OutreachTag({ state, lastContactedAt }: { state?: OutreachState; lastContactedAt: string | null }) {
-  const sentAt = state?.state === "sent" ? (state.sentAt ?? lastContactedAt) : lastContactedAt;
+type MsgRow = { creator_id: string; state: "draft" | "approved" | "sent"; kind: string; channel: string; subject: string | null; body: string; sent_at: string | null; review: StoredReview | null };
+type Outreach = { state: "draft" | "approved" | "sent"; sentAt: string | null; review: ReviewState; summary?: string; problems: number };
+
+/** One entry per lead: its most advanced message (sent > approved > draft) and, for drafts, the AI review state. */
+function outreachByLead(rows: MsgRow[]): Map<string, Outreach> {
+  const order = { draft: 0, approved: 1, sent: 2 };
+  const out = new Map<string, Outreach>();
+  for (const id of new Set(rows.map((r) => r.creator_id))) {
+    const mine = rows.filter((r) => r.creator_id === id);
+    const top = mine.reduce((a, b) => (order[b.state] > order[a.state] || (b.state === "sent" && (b.sent_at ?? "") > (a.sent_at ?? "")) ? b : a));
+    const email = mine.find((r) => r.state === "draft" && r.kind === "initial" && r.channel === "email");
+    const follow = mine.find((r) => r.state === "draft" && r.kind === "follow_up");
+    const review = email ? reviewState(email.review ?? undefined, { subject: email.subject, body: email.body, followUp: follow?.body ?? null }) : "pending";
+    out.set(id, {
+      state: top.state,
+      sentAt: top.sent_at,
+      review,
+      summary: top.state === "draft" && (review === "ok" || review === "needs_changes") ? email?.review?.summary : undefined,
+      problems: email?.review?.problems.length ?? 0,
+    });
+  }
+  return out;
+}
+
+/** Where outreach to this lead stands: sent (with date), approved, the AI's verdict on the draft, or nothing yet. */
+function OutreachTag({ o, lastContactedAt }: { o?: Outreach; lastContactedAt: string | null }) {
+  const sentAt = o?.state === "sent" ? (o.sentAt ?? lastContactedAt) : lastContactedAt;
   const [label, tone] = sentAt
     ? [`✓ Sent ${date(sentAt)}`, "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"]
-    : state?.state === "approved"
+    : o?.state === "approved"
       ? ["Approved · not sent", "bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300"]
-      : state?.state === "draft"
-        ? ["Draft ready · not sent", "bg-muted text-foreground"]
+      : o?.state === "draft"
+        ? {
+            ok: ["AI-checked ✓ · ready to send", "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-300 dark:bg-emerald-950/30 dark:text-emerald-300"],
+            needs_changes: [`AI flagged ${o.problems} issue${o.problems === 1 ? "" : "s"}`, "bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200"],
+            edited: ["Edited · re-check", "bg-muted text-foreground"],
+            pending: ["Draft · awaiting AI check", "bg-muted text-foreground"],
+          }[o.review]
         : ["Not contacted", "border text-muted-foreground"];
   return <span className={`inline-flex rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap ${tone}`}>{label}</span>;
+}
+
+const REVIEW_TONE: Record<ReviewState, string> = {
+  ok: "border-emerald-300 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200",
+  needs_changes: "border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200",
+  edited: "",
+  pending: "",
+};
+
+/** The AI reviewer's verdict on the current email + follow-up. It never approves: you still click Approve. */
+function AiReviewCard({ state, review, creatorId, aiOn }: { state: ReviewState; review?: StoredReview; creatorId: string; aiOn: boolean }) {
+  const title = {
+    ok: "AI-checked ✓ Looks good to send",
+    needs_changes: `AI review: ${review?.problems.length ?? 0} thing${review?.problems.length === 1 ? "" : "s"} to fix before sending`,
+    edited: "You edited the drafts since the AI checked them",
+    pending: aiOn ? "Waiting for the AI check" : "AI is off: review the drafts yourself",
+  }[state];
+  return (
+    <Card className={REVIEW_TONE[state]}>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-sm">{title}</CardTitle>
+        {review && (state === "ok" || state === "needs_changes") && <CardDescription className="text-current/80">{review.summary}</CardDescription>}
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {state === "needs_changes" && review && (
+          <ul className="list-disc space-y-1 pl-5">
+            {review.problems.map((p, k) => (
+              <li key={k}>
+                <span className="font-mono text-xs">{p.field.replace("_", " ")}</span>: {p.issue}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center gap-3 text-xs opacity-80">
+          {review && <span>Checked {dateTime(review.reviewed_at)}. Nothing is sent until you click Approve.</span>}
+          {aiOn && (
+            <ActionForm action={reviewNow}>
+              <input type="hidden" name="creatorId" value={creatorId} />
+              <SubmitButton size="sm" variant="outline" pendingText="Queuing…">
+                {state === "pending" ? "Check now" : "Check again"}
+              </SubmitButton>
+            </ActionForm>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
 }

@@ -7,7 +7,7 @@ import type { ActionResult } from "@/lib/action-result";
 import { parseCreatorsCsv } from "@/lib/ingestion/csv";
 import { cleanHandle, num, parsePlatform, profileUrl, rate, isoDate } from "@/lib/ingestion/normalize";
 import { enqueue, queueEmailSend, runJobs } from "@/lib/jobs/runner";
-import { analyzeCreator, generateOutreach } from "@/lib/services/ai";
+import { analyzeCreator, generateOutreach, queueReview } from "@/lib/services/ai";
 import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creators";
 import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
 import { integrations } from "@/lib/env";
@@ -292,7 +292,37 @@ export const generate = action(async ({ supabase, user }, fd) => {
     opportunityId: s(fd, "opportunityId") || undefined,
   });
   const what = "opportunity" in r ? `Template drafts ready (${r.opportunity})` : "AI drafts ready";
-  return r.issues.length ? `${what} — ${r.issues.length} item(s) flagged for review.` : `${what} for review.`;
+  if (modes().ai === "disabled") return r.issues.length ? `${what} — ${r.issues.length} item(s) flagged for review.` : `${what} for review.`;
+  runQueueSoon(user.id);
+  return `${what}. The AI is checking them now: refresh in a few seconds to see its verdict.`;
+});
+
+/** Process queued jobs (AI reviews, research…) right after responding; the daily cron picks up anything left. */
+function runQueueSoon(userId: string, budgetMs = 60_000) {
+  after(() => runJobs(createAdminClient(), { ownerId: userId, budgetMs }).then(() => undefined, (e) => console.error("queue", e)));
+}
+
+/** Re-run the AI check on one lead's current drafts (e.g. after editing them). */
+export const reviewNow = action(async ({ supabase, user }, fd) => {
+  if (modes().ai === "disabled") throw new OutreachBlocked(AI_DISABLED_MESSAGE);
+  await queueReview(supabase, user.id, s(fd, "creatorId"));
+  runQueueSoon(user.id);
+  return "The AI is checking the drafts: refresh in a few seconds.";
+});
+
+/** AI-check every lead whose current drafts haven't been checked, or were edited since. */
+export const reviewAllDrafts = action(async ({ supabase, user }) => {
+  if (modes().ai === "disabled") throw new OutreachBlocked(AI_DISABLED_MESSAGE);
+  const { data } = await supabase.from("messages").select("creator_id, subject, body, meta").eq("owner_id", user.id).eq("state", "draft").eq("kind", "initial").eq("channel", "email");
+  const stale = new Set<string>();
+  for (const m of (data ?? []) as { creator_id: string; subject: string | null; body: string; meta: { review?: { checked?: { body: string; subject: string | null } } } }[]) {
+    const checked = m.meta?.review?.checked;
+    if (!checked || checked.body !== m.body || (checked.subject ?? null) !== (m.subject ?? null)) stale.add(m.creator_id);
+  }
+  if (!stale.size) return "Every draft has already been checked by the AI.";
+  for (const id of stale) await queueReview(supabase, user.id, id);
+  runQueueSoon(user.id, 240_000);
+  return `The AI is checking ${stale.size} lead(s) in the background: refresh in a minute.`;
 });
 
 // ───────────────────────── messages ─────────────────────────
@@ -319,12 +349,20 @@ export const approve = action(async ({ supabase, user }, fd) => {
 });
 
 export const saveDraft = action(async ({ supabase, user }, fd) => {
-  await supabase
+  const { data: saved } = await supabase
     .from("messages")
     .update({ body: s(fd, "body"), subject: s(fd, "subject") || null })
     .eq("id", s(fd, "messageId"))
     .eq("owner_id", user.id)
-    .in("state", ["draft", "approved"]);
+    .in("state", ["draft", "approved"])
+    .select("creator_id, state, channel, kind")
+    .maybeSingle();
+  // An edited email or follow-up draft gets re-checked by the AI.
+  if (saved?.state === "draft" && (saved.channel === "email" || saved.kind === "follow_up") && modes().ai !== "disabled") {
+    await queueReview(supabase, user.id, saved.creator_id);
+    runQueueSoon(user.id);
+    return "Saved. The AI is re-checking it.";
+  }
   return "Saved.";
 });
 
