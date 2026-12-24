@@ -22,7 +22,8 @@ import { rescoreCreator, upsertCreators, type ImportSummary } from "@/lib/servic
 import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
 import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
-import type { Platform, Settings } from "@/lib/types";
+import { availableChannels } from "@/lib/ai/outreach";
+import type { Creator, Platform, Settings } from "@/lib/types";
 import { truncate } from "@/lib/text";
 import { AI_DISABLED_MESSAGE, EMAIL_MANUAL_MESSAGE, SCRAPING_DISABLED_MESSAGE, allowedEmails, isEmailAllowed, modes } from "@/lib/modes";
 
@@ -229,8 +230,10 @@ export async function maybeQueueDraft(db: SupabaseClient, owner: string, creator
   if (modes().ai === "disabled") return "AI disabled";
   const settings = await getSettings(db, owner);
   if (!settings.auto_draft) return "off";
-  const { data: c } = await db.from("creators").select("score, status, country, language").eq("id", creatorId).eq("owner_id", owner).maybeSingle();
+  const { data: c } = await db.from("creators").select("score, status, country, language, platform, business_email").eq("id", creatorId).eq("owner_id", owner).maybeSingle();
   if (!c) return "creator not found";
+  // Nothing to draft for until there's a way to reach them (it would only fail): they show under "Needs contact info".
+  if (!availableChannels(c as Creator).length) return "no email or messaging channel yet";
   if (!inTargetRegion(c, settings.target_countries ?? [])) return `outside target countries (${c.country ?? "unknown"})`;
   if (c.score == null || c.score < settings.auto_draft_min_score) return `score ${c.score ?? "—"} below ${settings.auto_draft_min_score}`;
   if (!DRAFTABLE.includes(c.status)) return `status ${c.status}`;
