@@ -29,7 +29,13 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
   const targets = settings.target_countries ?? [];
   const maxResults = settings.apify_max_results ?? 100;
   const apifyCap = env.apifyMaxUsdPerRun();
-  const { data, count } = await creatorQuery(supabase, f, "*", targets).range(page * PAGE, page * PAGE + PAGE - 1);
+  const tabCount = (contact: string) => creatorQuery(supabase, { ...f, contact }, "id", targets, true).then((r) => r.count ?? 0);
+  const [{ data, count }, allCount, todoCount, doneCount] = await Promise.all([
+    creatorQuery(supabase, f, "*", targets).range(page * PAGE, page * PAGE + PAGE - 1),
+    tabCount(""),
+    tabCount("todo"),
+    tabCount("done"),
+  ]);
   const creators = (data ?? []) as unknown as Creator[];
   const apify = integrations().apify;
   const qs = new URLSearchParams(Object.entries(f).filter(([k, v]) => v && k !== "page") as [string, string][]);
@@ -179,7 +185,18 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
         </CardContent>
       </Card>
 
+      <ContactTabs
+        active={f.contact ?? ""}
+        qs={qs}
+        tabs={[
+          { value: "", label: "All leads", count: allCount },
+          { value: "todo", label: "To contact", count: todoCount },
+          { value: "done", label: "Contacted", count: doneCount },
+        ]}
+      />
+
       <form className="mb-3 flex flex-wrap items-end gap-2" method="get">
+        {f.contact && <input type="hidden" name="contact" value={f.contact} />}
         <Input name="q" defaultValue={f.q} placeholder="Search handle, name, bio, niche…" className="w-64" />
         <NativeSelect name="platform" defaultValue={f.platform ?? ""}>
           <option value="">All platforms</option>
@@ -276,6 +293,7 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                     Quality / fit
                   </th>
                   <th className="p-2">Status</th>
+                  <th className="p-2">Contacted</th>
                   <th className="p-2">Source</th>
                 </tr>
               </thead>
@@ -319,6 +337,13 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                     <td className="p-2">
                       <StatusBadge status={c.status} />
                     </td>
+                    <td className="p-2 text-xs whitespace-nowrap">
+                      {c.last_contacted_at ? (
+                        <span className="font-medium text-emerald-700 dark:text-emerald-400">✓ {date(c.last_contacted_at)}</span>
+                      ) : (
+                        <span className="text-muted-foreground">Not yet</span>
+                      )}
+                    </td>
                     <td className="p-2 text-xs text-muted-foreground">{c.data_source}</td>
                   </tr>
                 ))}
@@ -342,6 +367,29 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
         <Empty>No leads match. Run a Google Maps or YouTube search above to get started.</Empty>
       )}
     </>
+  );
+}
+
+function ContactTabs({ active, qs, tabs }: { active: string; qs: URLSearchParams; tabs: { value: string; label: string; count: number }[] }) {
+  return (
+    <div className="mb-3 inline-flex rounded-lg border bg-muted/40 p-1 text-sm">
+      {tabs.map((t) => {
+        const params = new URLSearchParams(qs);
+        params.delete("contact");
+        if (t.value) params.set("contact", t.value);
+        const on = active === t.value;
+        return (
+          <Link
+            key={t.value || "all"}
+            href={`/discovery${params.size ? `?${params}` : ""}`}
+            className={`flex items-center gap-2 rounded-md px-3 py-1.5 transition-colors ${on ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
+          >
+            {t.label}
+            <span className="rounded-full bg-muted-foreground/15 px-1.5 text-[11px] tabular-nums">{t.count}</span>
+          </Link>
+        );
+      })}
+    </div>
   );
 }
 
