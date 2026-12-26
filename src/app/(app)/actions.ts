@@ -425,7 +425,7 @@ export const writeDrafts = action(async ({ supabase, user }) => {
   if (!(await getSettings(supabase, user.id)).auto_draft) throw new Error("Auto-draft is off. Turn it on in Settings first.");
   const n = await topUpDrafts(createAdminClient(), user.id);
   runQueueSoon(user.id, 150_000);
-  return n ? `The AI is writing for ${n} lead${n === 1 ? "" : "s"}: refresh in a minute or two.` : "No new leads to write for: they need an email address and a high enough score. Find more in Discovery.";
+  return n ? `The AI is writing for ${n} lead${n === 1 ? "" : "s"}: refresh in a minute or two.` : "No new leads to write for: every uncontacted lead with an email in your target countries has been handled. Find more in Discovery.";
 });
 
 export const saveDraft = action(async ({ supabase, user }, fd) => {

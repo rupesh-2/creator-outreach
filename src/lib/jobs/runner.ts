@@ -23,8 +23,8 @@ import { OutreachBlocked, sendApprovedEmail } from "@/lib/services/crm";
 import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import { availableChannels } from "@/lib/ai/outreach";
-import type { Creator, Platform, Settings } from "@/lib/types";
-import { QUEUE_TARGET } from "@/lib/outreach/queue";
+import { PRE_CONTACT_STATUSES, type Creator, type Platform, type Settings } from "@/lib/types";
+import { QUEUE_TARGET, pickLeads } from "@/lib/outreach/queue";
 import { truncate } from "@/lib/text";
 import { AI_DISABLED_MESSAGE, EMAIL_MANUAL_MESSAGE, SCRAPING_DISABLED_MESSAGE, allowedEmails, isEmailAllowed, modes } from "@/lib/modes";
 
@@ -173,7 +173,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
     }
     case "analyze": {
       const out = await analyzeCreator(db, owner, String(p.creatorId));
-      const autoDraft = await maybeQueueDraft(db, owner, String(p.creatorId), job.id);
+      const autoDraft = await maybeQueueDraft(db, owner, String(p.creatorId), job.id, !!p.relaxed);
       return { ...out, autoDraft };
     }
     case "outreach":
@@ -240,9 +240,10 @@ const DRAFTABLE: string[] = ["discovered", "research_pending", "qualified", "opp
 /**
  * Auto-draft pipeline: once a creator is analysed, queue outreach drafts if they score high enough
  * and haven't been drafted or contacted yet. Drafts go to the review queue — nothing is sent.
+ * `relaxed` (the Overview top-up) also accepts lower scores and unknown countries: you decide on each one there.
  * Returns why it did or didn't queue, for the job result.
  */
-export async function maybeQueueDraft(db: SupabaseClient, owner: string, creatorId: string, parentId?: string): Promise<string> {
+export async function maybeQueueDraft(db: SupabaseClient, owner: string, creatorId: string, parentId?: string, relaxed = false): Promise<string> {
   if (modes().ai === "disabled") return "AI disabled";
   const settings = await getSettings(db, owner);
   if (!settings.auto_draft) return "off";
@@ -250,8 +251,8 @@ export async function maybeQueueDraft(db: SupabaseClient, owner: string, creator
   if (!c) return "creator not found";
   // Nothing to draft for until there's a way to reach them (it would only fail): they show under "Needs contact info".
   if (!availableChannels(c as Creator).length) return "no email or messaging channel yet";
-  if (!inTargetRegion(c, settings.target_countries ?? [])) return `outside target countries (${c.country ?? "unknown"})`;
-  if (c.score == null || c.score < settings.auto_draft_min_score) return `score ${c.score ?? "—"} below ${settings.auto_draft_min_score}`;
+  if (!inTargetRegion(c, settings.target_countries ?? []) && !(relaxed && !c.country)) return `outside target countries (${c.country ?? "unknown"})`;
+  if (!relaxed && (c.score == null || c.score < settings.auto_draft_min_score)) return `score ${c.score ?? "—"} below ${settings.auto_draft_min_score}`;
   if (!DRAFTABLE.includes(c.status)) return `status ${c.status}`;
   const [{ count: msgs }, { count: jobs }] = await Promise.all([
     db.from("messages").select("id", { count: "exact", head: true }).eq("creator_id", creatorId).eq("owner_id", owner).neq("state", "discarded"),
@@ -284,7 +285,16 @@ export async function topUpDrafts(db: SupabaseClient, owner: string, target = QU
   if (!settings.auto_draft) return 0;
 
   const [{ count: waiting }, { data: recent, error: jobsError }] = await Promise.all([
-    db.from("messages").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("state", "draft").eq("kind", "initial").eq("channel", "email"),
+    // Only drafts Overview can show: AI batches include an email draft even for leads without an address.
+    db
+      .from("messages")
+      .select("id, creators!inner(id)", { count: "exact", head: true })
+      .eq("owner_id", owner)
+      .eq("state", "draft")
+      .eq("kind", "initial")
+      .eq("channel", "email")
+      .in("creators.status", PRE_CONTACT_STATUSES)
+      .not("creators.business_email", "is", null),
     db
       .from("jobs")
       .select("type, status, creatorId:payload->>creatorId, reviseBatchId:payload->>reviseBatchId")
@@ -304,23 +314,22 @@ export async function topUpDrafts(db: SupabaseClient, owner: string, target = QU
 
   const { data: leads, error } = await db
     .from("creators")
-    .select("id, country, language")
+    .select("id, country, score")
     .eq("owner_id", owner)
     .in("status", DRAFTABLE)
     .is("last_contacted_at", null)
     .not("business_email", "is", null)
-    .gte("score", settings.auto_draft_min_score)
-    .order("score", { ascending: false })
-    .limit(200);
+    .order("score", { ascending: false, nullsFirst: false })
+    .limit(1000);
   if (error) throw error;
   let queued = 0;
-  for (const c of leads ?? []) {
+  for (const c of pickLeads(leads ?? [], settings.auto_draft_min_score, settings.target_countries ?? [])) {
     if (need <= 0) break;
-    if (active.has(c.id) || tried.has(c.id) || !inTargetRegion(c, settings.target_countries ?? [])) continue;
+    if (active.has(c.id) || tried.has(c.id)) continue;
     const { count: analysed } = await db.from("analyses").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("creator_id", c.id);
     // The analyze job queues the draft itself when it finishes.
-    if (!analysed) await enqueue(db, owner, "analyze", { creatorId: c.id, auto: true });
-    else if ((await maybeQueueDraft(db, owner, c.id)) !== "queued") continue;
+    if (!analysed) await enqueue(db, owner, "analyze", { creatorId: c.id, auto: true, relaxed: true });
+    else if ((await maybeQueueDraft(db, owner, c.id, undefined, true)) !== "queued") continue;
     need--;
     queued++;
   }

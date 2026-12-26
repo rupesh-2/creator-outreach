@@ -4,7 +4,7 @@ import { PRE_CONTACT_STATUSES, type Creator, type MessageChannel, type MessageKi
 /** How many decisions to keep waiting on Overview; automatic drafting tops the queue up to this. */
 export const QUEUE_TARGET = 10;
 
-export type QueueLead = Pick<Creator, "handle" | "display_name" | "platform" | "business_email" | "status" | "score" | "niche" | "address" | "follow_up_at" | "last_contacted_at">;
+export type QueueLead = Pick<Creator, "handle" | "display_name" | "platform" | "business_email" | "status" | "score" | "country" | "niche" | "address" | "follow_up_at" | "last_contacted_at">;
 
 export interface QueueRow {
   id: string;
@@ -37,6 +37,8 @@ export interface QueueItem {
   noticed: string | null;
   idea: string | null;
   firstSentAt: string | null;
+  score: number | null;
+  country: string | null;
   review: ReviewState;
   reviewSummary: string | null;
   problems: string[];
@@ -87,6 +89,8 @@ export function buildSendQueue(rows: QueueRow[], today: string, rewriting: Set<s
       noticed: m.meta?.observation?.text || null,
       idea: m.meta?.opportunity?.title ?? null,
       firstSentAt: first ? null : c.last_contacted_at,
+      score: c.score,
+      country: c.country,
       review: state,
       reviewSummary: first && current ? (review?.summary ?? null) : null,
       problems: state === "needs_changes" ? (review?.problems ?? []).filter((p) => first || p.field === "follow_up").map((p) => p.issue) : [],
@@ -97,6 +101,18 @@ export function buildSendQueue(rows: QueueRow[], today: string, rewriting: Set<s
   return items
     .sort((a, b) => Number(b.item.kind === "follow_up") - Number(a.item.kind === "follow_up") || RANK[a.item.review] - RANK[b.item.review] || b.score - a.score)
     .map((x) => x.item);
+}
+
+/**
+ * Order in which automatic drafting picks leads: good matches (score and target country) first, then the rest by
+ * score. Leads known to be outside the target countries are left out; an unknown country is allowed but comes later.
+ */
+export function pickLeads<T extends { score: number | null; country: string | null }>(leads: T[], minScore: number, targets: string[]): T[] {
+  const inRegion = (l: T) => !targets.length || (!!l.country && targets.includes(l.country));
+  const good = (l: T) => inRegion(l) && (l.score ?? 0) >= minScore;
+  return leads
+    .filter((l) => inRegion(l) || !l.country)
+    .sort((a, b) => Number(good(b)) - Number(good(a)) || (b.score ?? 0) - (a.score ?? 0));
 }
 
 /** What an automatic draft remembers about how it was made (messages.meta). */

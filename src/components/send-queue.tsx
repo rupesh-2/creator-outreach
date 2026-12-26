@@ -51,7 +51,7 @@ export function QueueCard({ item, decide }: { item: QueueItem; decide: Action })
           {item.kind === "follow_up" && <span className="rounded-md bg-sky-100 px-1.5 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-950/50 dark:text-sky-300">Follow-up</span>}
           <span className={`rounded-md px-1.5 py-0.5 text-xs font-medium ${tone}`}>{label}</span>
         </div>
-        <div className="text-xs break-words text-muted-foreground">{[item.to, item.about].filter(Boolean).join(" · ")}</div>
+        <div className="text-xs break-words text-muted-foreground">{[item.to, item.about, item.kind === "initial" && `score ${item.score ?? "—"}/100`, item.kind === "initial" && (item.country ?? "country unknown")].filter(Boolean).join(" · ")}</div>
         {item.why && <p>{item.why}</p>}
         {item.noticed && item.noticed !== item.why && (
           <p className="text-muted-foreground">

@@ -14,7 +14,7 @@ import { requireUser } from "@/lib/supabase/server";
 import { ACTIVE_STATUSES, PRE_CONTACT_STATUSES, type Creator } from "@/lib/types";
 import { decide, undoSend, writeDrafts } from "./actions";
 
-const LEAD = "handle, display_name, platform, business_email, status, score, niche, address, follow_up_at, last_contacted_at";
+const LEAD = "handle, display_name, platform, business_email, status, score, country, niche, address, follow_up_at, last_contacted_at";
 
 export default async function OverviewPage() {
   const { supabase, user } = await requireUser();
@@ -56,6 +56,10 @@ export default async function OverviewPage() {
   if (draftsError) throw draftsError;
   const busy = (type: string) => (jobs ?? []).filter((j) => j.type === type && j.status !== "failed");
   const queue = buildSendQueue((drafts ?? []) as unknown as QueueRow[], today, new Set(busy("outreach").map((j) => String(j.creatorId))));
+  const lists = [
+    { title: "Not contacted yet", items: queue.filter((i) => i.kind === "initial"), empty: "No first emails waiting. Click “Write more now” and the AI will draft some." },
+    { title: "Follow-ups due", items: queue.filter((i) => i.kind === "follow_up"), empty: "No follow-ups due." },
+  ];
   const writing = new Set([...busy("outreach"), ...busy("analyze")].map((j) => j.creatorId)).size;
   const canSend = integrations().resend;
   const sending = ((approved ?? []) as unknown as { id: string; approved_at: string | null; creators: Pick<Creator, "platform" | "display_name" | "handle"> }[]).map((m) => {
@@ -78,7 +82,7 @@ export default async function OverviewPage() {
       <Card className="mb-6">
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">Send these? ({queue.length})</CardTitle>
-          {queue.length < QUEUE_TARGET && !writing && (
+          {lists[0].items.length < QUEUE_TARGET && !writing && (
             <ActionForm action={writeDrafts}>
               <SubmitButton size="sm" variant="outline" pendingText="Picking leads…">
                 Write more now
@@ -95,16 +99,23 @@ export default async function OverviewPage() {
               ))}
             </ul>
           )}
-          {queue.length ? (
-            <ul className="divide-y rounded-lg border">
-              {queue.slice(0, QUEUE_TARGET).map((item) => (
-                <QueueCard key={item.id} item={item} decide={decide} />
-              ))}
-            </ul>
-          ) : (
-            <Empty>No emails waiting for you.</Empty>
-          )}
-          {queue.length > QUEUE_TARGET && <p className="text-xs text-muted-foreground">{queue.length - QUEUE_TARGET} more appear as you decide on these.</p>}
+          {lists.map(({ title, items, empty }) => (
+            <section key={title} className="space-y-2">
+              <h2 className="text-sm font-semibold">
+                {title} ({items.length})
+              </h2>
+              {items.length ? (
+                <ul className="divide-y rounded-lg border">
+                  {items.slice(0, QUEUE_TARGET).map((item) => (
+                    <QueueCard key={item.id} item={item} decide={decide} />
+                  ))}
+                </ul>
+              ) : (
+                <Empty>{empty}</Empty>
+              )}
+              {items.length > QUEUE_TARGET && <p className="text-xs text-muted-foreground">{items.length - QUEUE_TARGET} more appear as you decide on these.</p>}
+            </section>
+          ))}
         </CardContent>
       </Card>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">

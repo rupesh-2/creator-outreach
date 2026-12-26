@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSendQueue, shouldRevise, type QueueRow } from "./queue";
+import { buildSendQueue, pickLeads, shouldRevise, type QueueRow } from "./queue";
 
 const today = "2026-12-26";
 const row = (id: string, over: Partial<QueueRow> = {}, lead: Partial<QueueRow["creators"]> = {}): QueueRow => ({
@@ -14,7 +14,7 @@ const row = (id: string, over: Partial<QueueRow> = {}, lead: Partial<QueueRow["c
   meta: null,
   creators: {
     handle: id, display_name: `Biz ${id}`, platform: "google_maps", business_email: `${id}@x.co`, status: "ready_for_review",
-    score: 60, niche: null, address: null, follow_up_at: null, last_contacted_at: null, ...lead,
+    score: 60, country: "US", niche: null, address: null, follow_up_at: null, last_contacted_at: null, ...lead,
   },
   ...over,
 });
@@ -53,6 +53,14 @@ describe("send queue", () => {
   });
   it("marks a draft edited after its check", () => {
     expect(buildSendQueue([row("a", { body: "Changed", meta: review("ok") })], today)[0].review).toBe("edited");
+  });
+});
+
+describe("choosing leads to draft", () => {
+  it("takes good matches first, then lower scores and unknown countries, never a known other country", () => {
+    const l = (id: string, score: number | null, country: string | null) => ({ id, score, country });
+    const picked = pickLeads([l("unknown-high", 70, null), l("low", 40, "AU"), l("elsewhere", 90, "ES"), l("good", 58, "US"), l("unscored", null, "US")], 55, ["US", "AU"]);
+    expect(picked.map((p) => p.id)).toEqual(["good", "unknown-high", "low", "unscored"]);
   });
 });
 
