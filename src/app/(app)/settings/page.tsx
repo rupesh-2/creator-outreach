@@ -124,7 +124,7 @@ export default async function SettingsPage() {
                   <span>
                     After AI analysis, draft outreach messages automatically for creators scoring at least the minimum below.
                     <span className="block text-xs text-muted-foreground">
-                      Drafts go to Message Generator for your review. Nothing is sent without your approval. Skips creators already drafted or contacted.
+                      Also keeps about 10 emails waiting on Overview by picking your best uncontacted leads that have an email. Nothing is sent until you tick it. Skips creators already drafted or contacted.
                     </span>
                   </span>
                 </label>

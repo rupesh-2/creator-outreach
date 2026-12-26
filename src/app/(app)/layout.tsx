@@ -43,7 +43,8 @@ async function NavWithCounts() {
   const { supabase } = await requireUser();
   const today = new Date().toISOString().slice(0, 10);
   const [{ count: review }, { count: followUps }, { count: jobs }] = await Promise.all([
-    supabase.from("creators").select("id", { count: "exact", head: true }).eq("status", "ready_for_review"),
+    // One recommended first message per lead, so skipped leads stop counting.
+    supabase.from("messages").select("id", { count: "exact", head: true }).eq("state", "draft").eq("kind", "initial").eq("recommended", true),
     supabase
       .from("creators")
       .select("id", { count: "exact", head: true })

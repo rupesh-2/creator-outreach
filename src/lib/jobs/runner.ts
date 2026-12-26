@@ -24,6 +24,7 @@ import { fetchCreatorWeb } from "@/lib/services/opportunity";
 import { getSettings } from "@/lib/services/settings";
 import { availableChannels } from "@/lib/ai/outreach";
 import type { Creator, Platform, Settings } from "@/lib/types";
+import { QUEUE_TARGET } from "@/lib/outreach/queue";
 import { truncate } from "@/lib/text";
 import { AI_DISABLED_MESSAGE, EMAIL_MANUAL_MESSAGE, SCRAPING_DISABLED_MESSAGE, allowedEmails, isEmailAllowed, modes } from "@/lib/modes";
 
@@ -176,9 +177,24 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
       return { ...out, autoDraft };
     }
     case "outreach":
+      // A rewrite only replaces the draft it was asked about: if you decided on it meanwhile, leave it alone.
+      if (p.reviseBatchId) {
+        const { count } = await db
+          .from("messages")
+          .select("id", { count: "exact", head: true })
+          .eq("owner_id", owner)
+          .eq("batch_id", String(p.reviseBatchId))
+          .eq("kind", "initial")
+          .eq("channel", "email")
+          .eq("state", "draft");
+        if (!count) return { skipped: "the draft was already sent, skipped or replaced" };
+      }
       return generateOutreach(db, owner, String(p.creatorId), p.options as unknown as OutreachOptions);
-    case "review":
-      return reviewDrafts(db, owner, String(p.creatorId));
+    case "review": {
+      const { revise, ...out } = { revise: null, ...(await reviewDrafts(db, owner, String(p.creatorId))) };
+      if (revise) await enqueue(db, owner, "outreach", { creatorId: p.creatorId, options: revise.options, reviseBatchId: revise.batchId, auto: true, parentId: job.id });
+      return { ...out, rewriting: !!revise };
+    }
     case "fetch_web": {
       const creatorId = String(p.creatorId);
       const web = await fetchCreatorWeb(db, owner, creatorId, { force: !!p.force });
@@ -250,11 +266,65 @@ export async function maybeQueueDraft(db: SupabaseClient, owner: string, creator
   if (msgs || jobs) return "already drafted";
   await enqueue(db, owner, "outreach", {
     creatorId,
-    options: { proposition: settings.auto_draft_proposition, includeBudget: settings.auto_draft_include_budget },
+    options: { proposition: settings.auto_draft_proposition, includeBudget: settings.auto_draft_include_budget, auto: true },
     auto: true,
     ...(parentId ? { parentId } : {}),
   });
   return "queued";
+}
+
+/**
+ * Keep the Overview queue full without anyone picking leads: when fewer than QUEUE_TARGET first emails are waiting
+ * or being written, queue drafts for the best uncontacted leads with an email (analysing them first if needed).
+ * Never approves or sends. A lead you skipped stays "ready for review", so it isn't drafted again.
+ */
+export async function topUpDrafts(db: SupabaseClient, owner: string, target = QUEUE_TARGET): Promise<number> {
+  if (modes().ai === "disabled") return 0;
+  const settings = await getSettings(db, owner);
+  if (!settings.auto_draft) return 0;
+
+  const [{ count: waiting }, { data: recent, error: jobsError }] = await Promise.all([
+    db.from("messages").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("state", "draft").eq("kind", "initial").eq("channel", "email"),
+    db
+      .from("jobs")
+      .select("type, status, creatorId:payload->>creatorId, reviseBatchId:payload->>reviseBatchId")
+      .eq("owner_id", owner)
+      .in("type", ["analyze", "outreach"])
+      .or(`status.in.(queued,running),created_at.gte."${new Date(Date.now() - 7 * 86_400_000).toISOString()}"`)
+      .order("created_at", { ascending: false })
+      .limit(1000),
+  ]);
+  if (jobsError) throw jobsError;
+  const jobs = (recent ?? []) as { type: string; status: string; creatorId: string; reviseBatchId: string | null }[];
+  const active = new Set(jobs.filter((j) => ["queued", "running"].includes(j.status) && !j.reviseBatchId).map((j) => j.creatorId));
+  // Don't spend free AI quota over and over on a lead whose job keeps failing.
+  const tried = new Set(jobs.filter((j) => j.status === "failed" || j.type === "outreach").map((j) => j.creatorId));
+  let need = target - (waiting ?? 0) - active.size;
+  if (need <= 0) return 0;
+
+  const { data: leads, error } = await db
+    .from("creators")
+    .select("id, country, language")
+    .eq("owner_id", owner)
+    .in("status", DRAFTABLE)
+    .is("last_contacted_at", null)
+    .not("business_email", "is", null)
+    .gte("score", settings.auto_draft_min_score)
+    .order("score", { ascending: false })
+    .limit(200);
+  if (error) throw error;
+  let queued = 0;
+  for (const c of leads ?? []) {
+    if (need <= 0) break;
+    if (active.has(c.id) || tried.has(c.id) || !inTargetRegion(c, settings.target_countries ?? [])) continue;
+    const { count: analysed } = await db.from("analyses").select("id", { count: "exact", head: true }).eq("owner_id", owner).eq("creator_id", c.id);
+    // The analyze job queues the draft itself when it finishes.
+    if (!analysed) await enqueue(db, owner, "analyze", { creatorId: c.id, auto: true });
+    else if ((await maybeQueueDraft(db, owner, c.id)) !== "queued") continue;
+    need--;
+    queued++;
+  }
+  return queued;
 }
 
 const STALE_RUNNING_MS = 15 * 60_000;

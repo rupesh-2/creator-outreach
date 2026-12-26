@@ -1,24 +1,47 @@
 import Link from "next/link";
+import { ActionForm } from "@/components/action-form";
 import { PriorityBadge, StatusBadge } from "@/components/badges";
 import { Empty, PageHeader, Stat } from "@/components/page-header";
+import { QueueCard, SendingRow } from "@/components/send-queue";
+import { SubmitButton } from "@/components/submit-button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { compact, date, money, pct } from "@/lib/format";
+import { integrations } from "@/lib/env";
+import { QUEUE_TARGET, buildSendQueue, leadName, type QueueRow } from "@/lib/outreach/queue";
 import { funnel } from "@/lib/services/metrics";
 import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
-import { ACTIVE_STATUSES, type Creator } from "@/lib/types";
+import { ACTIVE_STATUSES, PRE_CONTACT_STATUSES, type Creator } from "@/lib/types";
+import { decide, undoSend, writeDrafts } from "./actions";
+
+const LEAD = "handle, display_name, platform, business_email, status, score, niche, address, follow_up_at, last_contacted_at";
 
 export default async function OverviewPage() {
   const { supabase, user } = await requireUser();
   const startOfDay = new Date();
+  const startOfRequest = startOfDay.getTime();
   startOfDay.setHours(0, 0, 0, 0);
   const today = new Date().toISOString().slice(0, 10);
 
   const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
-  const [f, { count: todayCount }, { data: review }, { data: due }, { data: jobs }, settings, { data: wonMonth }] = await Promise.all([
+  const [f, { count: todayCount }, { data: drafts, error: draftsError }, { data: approved }, { data: due }, { data: jobs }, settings, { data: wonMonth }] = await Promise.all([
     funnel(supabase, user.id),
     supabase.from("creators").select("id", { count: "exact", head: true }).gte("created_at", startOfDay.toISOString()),
-    supabase.from("creators").select("*").eq("status", "ready_for_review").order("score", { ascending: false }).limit(6),
+    supabase
+      .from("messages")
+      .select(`id, creator_id, batch_id, channel, kind, subject, body, created_at, meta, creators!inner(${LEAD})`)
+      .eq("state", "draft")
+      .in("creators.status", [...PRE_CONTACT_STATUSES, "contacted"])
+      .not("creators.business_email", "is", null)
+      .order("created_at", { ascending: false })
+      .limit(1000),
+    supabase
+      .from("messages")
+      .select("id, approved_at, creators!inner(handle, display_name, platform)")
+      .eq("state", "approved")
+      .eq("channel", "email")
+      .order("approved_at", { ascending: false })
+      .limit(20),
     supabase
       .from("creators")
       .select("*")
@@ -26,10 +49,24 @@ export default async function OverviewPage() {
       .in("status", ACTIVE_STATUSES)
       .order("follow_up_at")
       .limit(6),
-    supabase.from("jobs").select("status").in("status", ["queued", "running", "failed"]),
+    supabase.from("jobs").select("type, status, creatorId:payload->>creatorId").in("status", ["queued", "running", "failed"]),
     getSettings(supabase, user.id),
     supabase.from("creators").select("deal_value_usd").eq("status", "won").gte("closed_at", monthStart),
   ]);
+  if (draftsError) throw draftsError;
+  const busy = (type: string) => (jobs ?? []).filter((j) => j.type === type && j.status !== "failed");
+  const queue = buildSendQueue((drafts ?? []) as unknown as QueueRow[], today, new Set(busy("outreach").map((j) => String(j.creatorId))));
+  const writing = new Set([...busy("outreach"), ...busy("analyze")].map((j) => j.creatorId)).size;
+  const canSend = integrations().resend;
+  const sending = ((approved ?? []) as unknown as { id: string; approved_at: string | null; creators: Pick<Creator, "platform" | "display_name" | "handle"> }[]).map((m) => {
+    const recent = canSend && !!m.approved_at && startOfRequest - new Date(m.approved_at).getTime() < 120_000;
+    return {
+      id: m.id,
+      lead: leadName(m.creators),
+      sending: recent,
+      note: recent ? "is sending now" : canSend ? "is approved but not sent yet (daily limit or a send problem)" : "is approved; send it from the Outreach Inbox",
+    };
+  });
   const clientGoal = settings.monthly_client_goal ?? 2;
   const revenueGoal = Number(settings.monthly_revenue_goal_usd ?? 1000);
   const wonRevenue = (wonMonth ?? []).reduce((a, w) => a + Number(w.deal_value_usd ?? 0), 0);
@@ -37,7 +74,39 @@ export default async function OverviewPage() {
 
   return (
     <>
-      <PageHeader title="Overview" description="Your leads, drafts and follow-ups at a glance." />
+      <PageHeader title="Overview" description="The AI finds the lead, writes the email and checks it. You tick what gets sent." />
+      <Card className="mb-6">
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base">Send these? ({queue.length})</CardTitle>
+          {queue.length < QUEUE_TARGET && !writing && (
+            <ActionForm action={writeDrafts}>
+              <SubmitButton size="sm" variant="outline" pendingText="Picking leads…">
+                Write more now
+              </SubmitButton>
+            </ActionForm>
+          )}
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {writing > 0 && <p className="text-sm text-muted-foreground">The AI is working on {writing} more. Refresh in a minute or two.</p>}
+          {sending.length > 0 && (
+            <ul className="divide-y rounded-lg border bg-muted/30">
+              {sending.map((m) => (
+                <SendingRow key={m.id} {...m} undo={undoSend} />
+              ))}
+            </ul>
+          )}
+          {queue.length ? (
+            <ul className="divide-y rounded-lg border">
+              {queue.slice(0, QUEUE_TARGET).map((item) => (
+                <QueueCard key={item.id} item={item} decide={decide} />
+              ))}
+            </ul>
+          ) : (
+            <Empty>No emails waiting for you.</Empty>
+          )}
+          {queue.length > QUEUE_TARGET && <p className="text-xs text-muted-foreground">{queue.length - QUEUE_TARGET} more appear as you decide on these.</p>}
+        </CardContent>
+      </Card>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Discovered" value={compact(f.discovered)} hint={`${todayCount ?? 0} today · target 50`} />
         <Stat label="Qualified" value={compact(f.qualified)} hint="Score ≥ 55" />
@@ -58,19 +127,7 @@ export default async function OverviewPage() {
         />
       </div>
 
-      <div className="mt-6 grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Waiting for your review</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {review?.length ? (
-              <CreatorList creators={review as Creator[]} href={(c) => `/messages?creator=${c.id}`} />
-            ) : (
-              <Empty>No drafts waiting. Generate messages for qualified creators.</Empty>
-            )}
-          </CardContent>
-        </Card>
+      <div className="mt-6">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Follow-ups due</CardTitle>

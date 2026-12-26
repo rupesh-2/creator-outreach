@@ -8,6 +8,7 @@ import { REVIEW_SYSTEM, ReviewSchema, buildReviewPrompt, combineReview, type Sto
 import { generateJson } from "@/lib/llm";
 import { modes } from "@/lib/modes";
 import { unescapeNewlines } from "@/lib/text";
+import { revisionNotes, shouldRevise } from "@/lib/outreach/queue";
 import { detectOpportunities } from "@/lib/opportunities/rules";
 import { buildTemplateOutreach } from "@/lib/outreach/template";
 import type { Creator, CreatorPost, Message, MessageChannel } from "@/lib/types";
@@ -82,6 +83,10 @@ export interface OutreachOptions {
   engine?: "template" | "ai";
   /** Which rule-based opportunity to lead with (template engine); defaults to the strongest. */
   opportunityId?: string;
+  /** Drafted by the automatic pipeline rather than by a click. */
+  auto?: boolean;
+  /** Already rewritten once after a failed AI check, so it isn't rewritten again. */
+  revised?: boolean;
 }
 
 /** Free drafts from the strongest (or chosen) rule-based opportunity. No AI, no analysis needed. */
@@ -273,7 +278,13 @@ export async function reviewDrafts(db: SupabaseClient, ownerId: string, creatorI
   };
   for (const m of batch)
     await db.from("messages").update({ meta: { ...(m.meta ?? {}), review } }).eq("id", m.id).eq("owner_id", ownerId).eq("state", "draft");
-  return { verdict: review.verdict, problems: review.problems.length };
+  // For the job runner: options for one rewrite of a flagged automatic draft.
+  const options = (email.meta as { options?: OutreachOptions } | undefined)?.options;
+  const revise =
+    batchId && options && shouldRevise(email.meta, review.verdict, batch)
+      ? { batchId, options: { ...options, revised: true, fresh: true, extraInstructions: revisionNotes(review.problems) } }
+      : null;
+  return { verdict: review.verdict, problems: review.problems.length, revise };
 }
 
 type OutreachResultLite = { observation: { text: string; evidence: string[] } };

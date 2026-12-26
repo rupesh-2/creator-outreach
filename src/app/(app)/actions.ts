@@ -6,7 +6,7 @@ import { unstable_rethrow } from "next/navigation";
 import type { ActionResult } from "@/lib/action-result";
 import { parseCreatorsCsv } from "@/lib/ingestion/csv";
 import { cleanHandle, num, parsePlatform, profileUrl, rate, isoDate } from "@/lib/ingestion/normalize";
-import { enqueue, queueEmailSend, runJobs } from "@/lib/jobs/runner";
+import { enqueue, queueEmailSend, runJobs, topUpDrafts } from "@/lib/jobs/runner";
 import { analyzeCreator, generateOutreach, queueReview } from "@/lib/services/ai";
 import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creators";
 import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
@@ -329,11 +329,8 @@ export const reviewAllDrafts = action(async ({ supabase, user }) => {
 
 const AUTO_SEND_DELAY_SEC = 30;
 
-export const approve = action(async ({ supabase, user }, fd) => {
-  const body = s(fd, "body");
-  if (!body) throw new Error("Message body is empty.");
-  const messageId = s(fd, "messageId");
-  const m = await approveMessage(supabase, user.id, messageId, body, s(fd, "subject") || null);
+async function approveAndSend({ supabase, user }: Ctx, messageId: string, body: string, subject: string | null, undoHint: string) {
+  const m = await approveMessage(supabase, user.id, messageId, body, subject);
   if (m.channel !== "email" || !m.hasEmail) return "Approved.";
   if (!integrations().resend) return "Approved. Open it from the Outreach Inbox to send it from your own email, then mark it sent.";
 
@@ -345,7 +342,90 @@ export const approve = action(async ({ supabase, user }, fd) => {
     await new Promise((r) => setTimeout(r, (AUTO_SEND_DELAY_SEC + 2) * 1000));
     await runJobs(admin, { ownerId: user.id, budgetMs: 60_000 }).catch((e) => console.error("auto-send", e));
   });
-  return `Approved — sending automatically in ${AUTO_SEND_DELAY_SEC} seconds. Discard it in Outreach Inbox to cancel.`;
+  return `Approved — sending automatically in ${AUTO_SEND_DELAY_SEC} seconds. ${undoHint}`;
+}
+
+export const approve = action(async (ctx, fd) => {
+  const body = s(fd, "body");
+  if (!body) throw new Error("Message body is empty.");
+  return approveAndSend(ctx, s(fd, "messageId"), body, s(fd, "subject") || null, "Discard it in Outreach Inbox to cancel.");
+});
+
+/** Refill the Overview queue after responding: pick leads, draft and AI-check, never send. */
+function topUpSoon(userId: string) {
+  after(async () => {
+    try {
+      const admin = createAdminClient();
+      if (await topUpDrafts(admin, userId)) await runJobs(admin, { ownerId: userId, budgetMs: 120_000 });
+    } catch (e) {
+      console.error("top-up", e);
+    }
+  });
+}
+
+/** Overview ✓ / ✗ on one drafted email. ✓ sends exactly the text that was on screen. */
+export const decide = action(async (ctx, fd) => {
+  const { supabase, user } = ctx;
+  const messageId = s(fd, "messageId");
+  const choice = s(fd, "choice");
+  if (choice !== "send" && choice !== "skip") throw new Error("Choose send or skip.");
+  const { data: m } = await supabase.from("messages").select("creator_id, state, kind, subject, body").eq("id", messageId).eq("owner_id", user.id).maybeSingle();
+  // Form posts turn line breaks into CRLF.
+  const lf = (v: string | null) => (v ?? "").replace(/\r\n/g, "\n").trim();
+  if (!m || m.state !== "draft") throw new Error("This draft was already handled or replaced. Refresh to see the current one.");
+
+  if (choice === "send") {
+    if (lf(m.body) !== lf(s(fd, "body")) || lf(m.subject) !== lf(s(fd, "subject"))) throw new Error("This draft changed since you opened the page. Refresh and check it again.");
+    const message = await approveAndSend(ctx, messageId, m.body, m.subject, "Use Undo on Overview to stop it.");
+    topUpSoon(user.id);
+    return message;
+  }
+
+  // Skipping a first email drops the lead's whole set of drafts; skipping a follow-up also clears its reminder.
+  const { error } = await supabase.from("messages").update({ state: "discarded" }).eq("owner_id", user.id).eq("creator_id", m.creator_id).eq("state", "draft");
+  if (error) throw error;
+  if (m.kind === "follow_up") await supabase.from("creators").update({ follow_up_at: null }).eq("id", m.creator_id).eq("owner_id", user.id);
+  await supabase.from("contact_events").insert({
+    owner_id: user.id,
+    creator_id: m.creator_id,
+    type: "note",
+    message_id: messageId,
+    body: m.kind === "follow_up" ? "Skipped the follow-up from Overview" : "Skipped the drafted email from Overview",
+  });
+  topUpSoon(user.id);
+  return "Skipped. Nothing was sent.";
+});
+
+/** Take back a ✓ before the email leaves. The state check is atomic with the sender's claim, so it can't half-send. */
+export const undoSend = action(async ({ supabase, user }, fd) => {
+  const messageId = s(fd, "messageId");
+  const { data, error } = await supabase
+    .from("messages")
+    .update({ state: "draft", approved_at: null })
+    .eq("id", messageId)
+    .eq("owner_id", user.id)
+    .eq("state", "approved")
+    .is("sent_at", null)
+    .select("id");
+  if (error) throw error;
+  if (!data?.length) throw new Error("Too late to undo: it has been sent or is being sent.");
+  // Drop the queued send, so another ✓ starts a fresh 30 seconds.
+  await supabase
+    .from("jobs")
+    .update({ status: "done", result: { skipped: "undone from Overview" } })
+    .eq("owner_id", user.id)
+    .eq("type", "send_email")
+    .eq("payload->>messageId", messageId)
+    .eq("status", "queued");
+  return "Stopped. It's back in the queue.";
+});
+
+export const writeDrafts = action(async ({ supabase, user }) => {
+  if (modes().ai === "disabled") throw new OutreachBlocked(AI_DISABLED_MESSAGE);
+  if (!(await getSettings(supabase, user.id)).auto_draft) throw new Error("Auto-draft is off. Turn it on in Settings first.");
+  const n = await topUpDrafts(createAdminClient(), user.id);
+  runQueueSoon(user.id, 150_000);
+  return n ? `The AI is writing for ${n} lead${n === 1 ? "" : "s"}: refresh in a minute or two.` : "No new leads to write for: they need an email address and a high enough score. Find more in Discovery.";
 });
 
 export const saveDraft = action(async ({ supabase, user }, fd) => {
