@@ -9,7 +9,7 @@ import { cleanHandle, num, parsePlatform, profileUrl, rate, isoDate } from "@/li
 import { enqueue, queueEmailSend, runJobs, topUpDrafts } from "@/lib/jobs/runner";
 import { analyzeCreator, generateOutreach, queueReview } from "@/lib/services/ai";
 import { rescoreCreator, setStatus, upsertCreators } from "@/lib/services/creators";
-import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, sendApprovedEmail } from "@/lib/services/crm";
+import { OutreachBlocked, addToDoNotContact, approveMessage, logReply, markSentManually, recordDemoShared, sendApprovedEmail } from "@/lib/services/crm";
 import { integrations } from "@/lib/env";
 import { AI_DISABLED_MESSAGE, SCRAPING_DISABLED_MESSAGE, modes } from "@/lib/modes";
 import { fetchCreatorWeb } from "@/lib/services/opportunity";
@@ -455,6 +455,15 @@ export const markSent = action(async ({ supabase, user }, fd) => {
   const { data: m } = await supabase.from("messages").select("body").eq("id", s(fd, "messageId")).eq("owner_id", user.id).single();
   await markSentManually(supabase, user.id, s(fd, "messageId"), s(fd, "sentBody") || m?.body || "");
   return "Marked as sent. Follow-up scheduled in 5 days.";
+});
+
+const DEMO_VIA = ["phone", "WhatsApp", "text message", "email"];
+
+export const markDemoShared = action(async ({ supabase, user }, fd) => {
+  const via = s(fd, "via");
+  if (!DEMO_VIA.includes(via)) throw new Error("Choose how you contacted them.");
+  await recordDemoShared(supabase, user.id, s(fd, "creatorId"), via);
+  return "Saved. Follow-up set for 5 days from now.";
 });
 
 export const sendEmail = action(async ({ supabase, user }, fd) => {

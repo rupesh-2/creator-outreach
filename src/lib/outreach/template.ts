@@ -3,6 +3,7 @@
  * from the opportunity's evidence (its opening sentence); everything else is the sender introducing themselves and
  * asking a question. Drafts are always reviewed and edited by you before anything is sent.
  */
+import { senderBioFor } from "@/lib/outreach/clean";
 import { availableChannels, fallbackChannel, lintOutreach, BUDGET_RANGE, type LintIssue, type OutreachResult } from "@/lib/ai/outreach";
 import type { Evidence } from "@/lib/ai/evidence";
 import type { OpportunityIdea } from "@/lib/opportunities/rules";
@@ -40,7 +41,7 @@ export function buildTemplateOutreach(args: {
   const name = greetingName(c);
   const hi = name ? `Hi ${name}` : "Hi there";
   const sender = s.sender_name?.trim() || "[your name]";
-  const bio = bioLine(s.sender_bio);
+  const bio = bioLine(senderBioFor(s.sender_bio, c.platform));
   const opening = o.opening || `I came across ${c.platform === "google_maps" && c.display_name ? c.display_name : "your work"} and had an idea that might help.`;
   const budget = args.includeBudget ? ` A first version would typically be around ${BUDGET_RANGE}, depending on what you need.` : "";
   const ask = {
@@ -78,7 +79,7 @@ export function buildTemplateOutreach(args: {
     recommended_channel: recommended === "email" || recommended === "instagram_dm" || recommended === "tiktok_dm" ? recommended : "email",
     channel_reason: recommended === "email" ? "They list a public business email." : `No public email; ${recommended.replace(/_/g, " ")} matches their platform.`,
   };
-  const issues = lintOutreach(result, { includeBudget: args.includeBudget, evidence, channels: ["email", "instagram_dm", "tiktok_dm"], senderBio: s.sender_bio });
+  const issues = lintOutreach(result, { includeBudget: args.includeBudget, evidence, channels: ["email", "instagram_dm", "tiktok_dm"], senderBio: s.sender_bio, platform: c.platform });
   if (!o.opening) issues.unshift({ field: "observation", issue: "Generic opening: replace it with what you actually saw or were told." });
   if (!s.sender_name?.trim()) issues.unshift({ field: "email_body", issue: "Your first name isn't set in Settings: replace [your name]." });
   return { result, evidence, issues: dedupe(issues) };

@@ -8,6 +8,7 @@ import { REVIEW_SYSTEM, ReviewSchema, buildReviewPrompt, combineReview, type Sto
 import { generateJson } from "@/lib/llm";
 import { modes } from "@/lib/modes";
 import { unescapeNewlines } from "@/lib/text";
+import { cleanDraft, senderBioFor } from "@/lib/outreach/clean";
 import { revisionNotes, shouldRevise } from "@/lib/outreach/queue";
 import { detectOpportunities } from "@/lib/opportunities/rules";
 import { buildTemplateOutreach } from "@/lib/outreach/template";
@@ -164,9 +165,10 @@ export async function generateOutreach(db: SupabaseClient, ownerId: string, crea
   });
 
   const out = { ...raw };
-  for (const k of ["instagram_dm", "tiktok_dm", "email_body", "follow_up"] as const) out[k] = unescapeNewlines(out[k]);
+  for (const k of ["instagram_dm", "tiktok_dm", "email_body", "follow_up"] as const) out[k] = cleanDraft(unescapeNewlines(out[k]), creator.platform);
+  out.email_subject = cleanDraft(out.email_subject, creator.platform);
 
-  const issues = lintOutreach(out, { includeBudget: opts.includeBudget, evidence, channels, senderBio: settings.sender_bio });
+  const issues = lintOutreach(out, { includeBudget: opts.includeBudget, evidence, channels, senderBio: settings.sender_bio, platform: creator.platform });
   const recommended: MessageChannel = channels.includes(out.recommended_channel) ? out.recommended_channel : fallbackChannel(channels);
   const channelReason = channels.includes(out.recommended_channel)
     ? out.channel_reason
@@ -244,7 +246,7 @@ export async function reviewDrafts(db: SupabaseClient, ownerId: string, creatorI
       recipient,
       evidence,
       senderName: settings.sender_name,
-      senderBio: settings.sender_bio,
+      senderBio: senderBioFor(settings.sender_bio, creator.platform),
       includeBudget,
       subject: email.subject,
       body: email.body,
@@ -268,7 +270,7 @@ export async function reviewDrafts(db: SupabaseClient, ownerId: string, creatorI
       recommended_channel: "email",
       channel_reason: "",
     },
-    { includeBudget, evidence, channels: ["email"], senderBio: settings.sender_bio },
+    { includeBudget, evidence, channels: ["email"], senderBio: settings.sender_bio, platform: creator.platform },
   );
   const review: StoredReview = {
     ...combineReview(data, lint),

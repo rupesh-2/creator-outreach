@@ -23,7 +23,11 @@ export function buildEvidence(c: Creator, posts: CreatorPost[]): Evidence[] {
   if (c.bio?.trim()) add({ kind: "profile", text: `Bio: "${c.bio.trim()}"` });
   if (c.niche) add({ kind: "profile", text: `Niche label from data source: ${c.niche}` });
   if (c.external_url) add({ kind: "profile", text: `Profile link: ${c.external_url}` });
-  add({
+  if (c.platform === "google_maps") {
+    if (c.address) add({ kind: "profile", text: `Address: ${c.address}` });
+    if (c.rating != null) add({ kind: "metrics", text: `Google rating ${c.rating} from ${c.review_count ?? "an unknown number of"} reviews.` });
+    if (!c.external_url) add({ kind: "profile", text: "No website is listed on their Google Maps listing." });
+  } else add({
     kind: "metrics",
     text:
       `Followers ${compact(c.followers)}, median views on recent videos ${compact(c.median_views)}, ` +

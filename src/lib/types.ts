@@ -54,6 +54,9 @@ export const ACTIVE_STATUSES: CreatorStatus[] = ["contacted", "replied", "intere
 /** Closed or blocked: no outreach. */
 export const CLOSED_STATUSES: CreatorStatus[] = ["won", "lost", "do_not_contact"];
 
+/** contact_events.body prefix for a sample website shown to a lead (type "sent"). */
+export const DEMO_EVENT = "Demo site via";
+
 export type LocationConfidence = "confirmed" | "strong" | "possible" | "unknown";
 export const LOCATION_CONFIDENCE_LABELS: Record<LocationConfidence, string> = {
   confirmed: "Confirmed",

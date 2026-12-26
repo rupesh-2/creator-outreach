@@ -26,7 +26,7 @@ export interface StoredReview extends ReviewResult {
 export const REVIEW_SYSTEM = `You review a cold outreach email before a human sends it. The sender is an independent software engineer writing to a small business or creator they have never spoken to.
 
 Check the email (and its follow-up) against these rules, and report every real problem:
-1. Every factual claim about the recipient (their website, business, services, posts, reviews, location) must be supported by the EVIDENCE table. Flag anything not in the evidence, or stronger than the evidence.
+1. Every factual claim about the recipient (their website, business, services, posts, reviews, location) must be supported by the EVIDENCE table. Flag anything not in the evidence, or stronger than the evidence. That includes assuming a problem or a way of working the evidence does not show (e.g. that a walk-in barber takes bookings). Also flag evidence ids such as "E3" left in the text.
 2. Claims about the sender (experience, past clients, results, things built) must appear in the SENDER block. Flag anything else.
 3. It must read like one real person writing to another: plain words, short sentences, no hype or agency/sales phrases ("scale", "next level", "synergy", "exclusive", "quick call?"), no flattery.
 4. It must make sense for this recipient: a local business is not a content creator, and the idea offered should fit what they do.

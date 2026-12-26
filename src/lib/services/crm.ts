@@ -3,8 +3,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { Resend } from "resend";
 import { env } from "@/lib/env";
 import { EMAIL_MANUAL_MESSAGE, modes } from "@/lib/modes";
+import { sendProblem } from "@/lib/outreach/clean";
 import { unsubscribeUrl } from "@/lib/outreach/unsubscribe";
-import { PRE_CONTACT_STATUSES, type Creator, type CreatorStatus, type Message } from "@/lib/types";
+import { DEMO_EVENT, PRE_CONTACT_STATUSES, type Creator, type CreatorStatus, type Message } from "@/lib/types";
 import { advanceStatus, setStatus } from "./creators";
 import { getSettings } from "./settings";
 
@@ -60,6 +61,8 @@ async function loadMessage(db: SupabaseClient, ownerId: string, messageId: strin
 export async function approveMessage(db: SupabaseClient, ownerId: string, messageId: string, body: string, subject?: string | null) {
   const { m, c } = await loadMessage(db, ownerId, messageId);
   await assertCanContact(db, ownerId, c, m.kind);
+  const problem = sendProblem(`${subject ?? m.subject ?? ""}\n${body}`, c.platform);
+  if (problem) throw new OutreachBlocked(`Not sent: ${problem}. Edit the draft in Message Generator, then try again.`);
   await db
     .from("messages")
     .update({ body, subject: subject ?? m.subject, state: "approved", approved_at: new Date().toISOString() })
@@ -71,11 +74,21 @@ export async function approveMessage(db: SupabaseClient, ownerId: string, messag
 
 /** Unsubscribe links must work for the recipient: a localhost APP_URL doesn't, so fall back to reply-to-unsubscribe. */
 export const isPublicUrl = (url: string) => !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(:|\/|$)/i.test(url);
-/** Appends the signature unless the message already ends with it (e.g. it was pasted into the draft). */
+/**
+ * Appends the signature unless the message already ends with it (e.g. it was pasted into the draft). A closing line
+ * that is just the sender's name is replaced by the signature, so the name doesn't appear twice.
+ */
 export function withSignature(body: string, signature: string | null | undefined): string {
-  const sig = (signature ?? "").trim();
-  const b = body.trimEnd();
+  const sig = (signature ?? "").replace(/\r\n/g, "\n").trim();
+  const b = body.replace(/\r\n/g, "\n").trimEnd();
   if (!sig || b.endsWith(sig)) return b;
+  const lines = b.split("\n");
+  const words = (v: string) => v.toLowerCase().replace(/[^\p{L}\s'-]/gu, "").trim().split(/\s+/);
+  const last = words(lines.at(-1)!);
+  if (lines.length > 1 && last[0] && last.length <= 3 && last[0] === words(sig.split("\n")[0])[0]) {
+    const rest = lines.slice(0, -1).join("\n").trimEnd();
+    return `${rest}${rest.endsWith(",") ? "\n" : "\n\n"}${sig}`;
+  }
   return `${b}\n\n${sig}`;
 }
 
@@ -213,6 +226,26 @@ export async function sendApprovedEmail(db: SupabaseClient, ownerId: string, mes
     throw new Error(`Email send failed: ${error.message}`);
   }
   await recordSent(db, ownerId, m, c, text, data?.id);
+}
+
+/** Record that you showed a lead their sample website yourself (call, WhatsApp…): contacted, with a follow-up in 5 days. */
+export async function recordDemoShared(db: SupabaseClient, ownerId: string, creatorId: string, via: string) {
+  const { data: c } = await db.from("creators").select("*").eq("id", creatorId).eq("owner_id", ownerId).single<Creator>();
+  if (!c) throw new Error("Lead not found");
+  // "reply" = only the do-not-contact and declined checks: a demo may follow an earlier email.
+  await assertCanContact(db, ownerId, c, "reply");
+  const now = new Date();
+  const { error } = await db.from("contact_events").insert({ owner_id: ownerId, creator_id: c.id, type: "sent", body: `${DEMO_EVENT} ${via}` });
+  if (error) throw error;
+  const { error: updateError } = await db
+    .from("creators")
+    .update({ last_contacted_at: now.toISOString(), follow_up_at: new Date(now.getTime() + 5 * 86_400_000).toISOString().slice(0, 10) })
+    .eq("id", c.id)
+    .eq("owner_id", ownerId);
+  if (updateError) throw updateError;
+  // Their first contact has happened, so an unsent first-email draft no longer applies.
+  await db.from("messages").update({ state: "discarded" }).eq("owner_id", ownerId).eq("creator_id", c.id).eq("kind", "initial").eq("state", "draft");
+  if (PRE_CONTACT_STATUSES.includes(c.status)) await setStatus(db, ownerId, c.id, "contacted", c.status);
 }
 
 export async function logReply(

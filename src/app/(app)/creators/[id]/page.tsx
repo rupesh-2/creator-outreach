@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { ActionForm } from "@/components/action-form";
 import { AnalysisView } from "@/components/analysis-view";
 import { ConfidenceTag, OpportunityBadge, PriorityBadge, StatusBadge } from "@/components/badges";
+import { DemoActions } from "@/components/demo-actions";
 import { EvidenceCard } from "@/components/evidence-card";
 import { IdeasCard } from "@/components/ideas-card";
 import { ProposalsCard } from "@/components/proposals-card";
@@ -21,13 +22,15 @@ import { Textarea } from "@/components/ui/textarea";
 import type { AnalysisResult } from "@/lib/ai/analysis";
 import type { Evidence } from "@/lib/ai/evidence";
 import { compact, date, dateTime, pct } from "@/lib/format";
+import { demoUrl } from "@/lib/outreach/demo-link";
+import { getSettings } from "@/lib/services/settings";
 import { requireUser } from "@/lib/supabase/server";
 import { CREATOR_STATUSES, PLATFORM_LABELS, STATUS_LABELS, type Creator, type CreatorPost, type Message, type Proposal } from "@/lib/types";
 import { addNote, analyze, markDoNotContact, recordReply, saveCrmFields, updateStatus } from "../../actions";
 
 export default async function CreatorPage({ params }: PageProps<"/creators/[id]">) {
   const { id } = await params;
-  const { supabase } = await requireUser();
+  const { supabase, user } = await requireUser();
   const { data: c } = await supabase.from("creators").select("*").eq("id", id).maybeSingle<Creator>();
   if (!c) notFound();
 
@@ -48,6 +51,7 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
   const dnc = c.status === "do_not_contact";
   const biz = c.platform === "google_maps";
   const ideas = detectOpportunities(c.opportunity_breakdown);
+  const demo = biz && !c.external_url && !dnc && c.status !== "lost" ? { url: demoUrl(c.id), sender: (await getSettings(supabase, user.id)).sender_name?.trim() || "[your name]" } : null;
 
   const msgs = (messages ?? []) as Message[];
   const name = biz ? (c.display_name ?? c.handle) : `@${c.handle}`;
@@ -139,6 +143,18 @@ export default async function CreatorPage({ params }: PageProps<"/creators/[id]"
       )}
 
       {c.bio && !biz && <p className="mt-4 rounded-lg bg-muted/40 p-3 text-sm whitespace-pre-line">{c.bio}</p>}
+
+      {demo && (
+        <Card className="mt-6">
+          <CardHeader>
+            <CardTitle className="text-base">Demo site</CardTitle>
+            <CardDescription>A sample website made from their Google listing. Show it to them instead of asking for a chat.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <DemoActions lead={c} url={demo.url} senderName={demo.sender} />
+          </CardContent>
+        </Card>
+      )}
 
       <div className="mt-6 grid gap-6 xl:grid-cols-[1fr_400px]">
         <Tabs defaultValue="opportunity" className="min-w-0">

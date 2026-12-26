@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, BarChart3, Bell, Brain, CircleDollarSign, Inbox, KanbanSquare, LayoutDashboard, MessageSquareText, Search, Settings } from "lucide-react";
+import { Activity, BarChart3, Bell, Brain, CircleDollarSign, Inbox, KanbanSquare, LayoutDashboard, MessageSquareText, MonitorSmartphone, Search, Settings } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "cn";
@@ -18,6 +18,7 @@ const SECTIONS = [
     title: "Outreach",
     items: [
       { href: "/messages", label: "Message Generator", icon: MessageSquareText },
+      { href: "/demos", label: "Demo Sites", icon: MonitorSmartphone },
       { href: "/inbox", label: "Outreach Inbox", icon: Inbox },
       { href: "/follow-ups", label: "Follow-ups", icon: Bell },
     ],

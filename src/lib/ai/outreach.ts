@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isBusiness, senderBioFor, sendProblem } from "@/lib/outreach/clean";
 import type { Creator, MessageChannel, Settings } from "@/lib/types";
 import type { AnalysisResult } from "./analysis";
 import { renderEvidence, type Evidence } from "./evidence";
@@ -36,6 +37,8 @@ Never:
 - Use agency/sales language ("scale your brand", "synergy", "exclusive opportunity", "take your content to the next level", "I help creators…", "quick call?").
 - Claim to be a fan, to have used their products, to know their audience, or to have "been following for a while".
 - Fabricate any detail, number or compliment not supported by evidence.
+- Write evidence ids such as E3 in a message. They belong only in the evidence lists.
+- Claim the sender has already built something unless the SENDER block says so.
 - Mention money, budgets or pricing unless BUDGET_ALLOWED is yes.
 - Use more than one emoji per message.
 
@@ -58,6 +61,8 @@ Never:
 - Say or imply that the sender works with creators, or refer to the reader's content, posts, followers or audience.
 - Claim past clients, results, finished products or integrations unless the SENDER block states them.
 - Claim legal or regulatory compliance (e.g. HIPAA).
+- Write evidence ids such as E3 in a message. They belong only in the evidence lists.
+- Assume a problem the EVIDENCE doesn't show (e.g. missed calls, double bookings, or that they take bookings at all: many shops are walk-in only). Ask how they do it instead.
 - Say their website is broken or missing unless the EVIDENCE says so.
 - Use agency/sales language ("scale your business", "synergy", "exclusive opportunity", "next level", "quick call?").
 - Fabricate any detail, number or compliment not supported by evidence.
@@ -88,7 +93,7 @@ export function buildOutreachPrompt(args: {
   extraInstructions?: string;
 }): string {
   const { creator: c, settings: s } = args;
-  const business = c.platform === "google_maps";
+  const business = isBusiness(c.platform);
   const them = business ? "business" : "creator";
   const prop = {
     mvp: `Option A: build a customised first version for them (typical budget ${BUDGET_RANGE} — only mention the figure if BUDGET_ALLOWED is yes).`,
@@ -98,7 +103,7 @@ export function buildOutreachPrompt(args: {
 
   return `SENDER:
 Name: ${s.sender_name || "(first name not set)"}
-About: ${s.sender_bio}
+About: ${senderBioFor(s.sender_bio, c.platform)}
 
 EVIDENCE:
 ${renderEvidence(args.evidence)}
@@ -139,7 +144,7 @@ export interface LintIssue {
   issue: string;
 }
 
-export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; evidence: Evidence[]; channels: MessageChannel[]; senderBio?: string | null }): LintIssue[] {
+export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; evidence: Evidence[]; channels: MessageChannel[]; senderBio?: string | null; platform?: Creator["platform"] }): LintIssue[] {
   const issues: LintIssue[] = [];
   const ids = new Set(opts.evidence.map((e) => e.id));
   if (!r.observation.evidence.length || !r.observation.evidence.every((id) => ids.has(id)))
@@ -151,6 +156,11 @@ export function lintOutreach(r: OutreachResult, opts: { includeBudget: boolean; 
     ["email_body", r.email_body, 1400],
     ["follow_up", r.follow_up, 300],
   ];
+  for (const [field, text] of [["email_subject", r.email_subject], ...fields] as [string, string][]) {
+    const problem = sendProblem(text, opts.platform ?? "website");
+    // An unset sender name has its own, clearer message in the template drafts.
+    if (problem && !/placeholder/.test(problem)) issues.push({ field, issue: `Can't be sent: ${problem}.` });
+  }
   for (const [field, text, max] of fields) {
     if (text.length > max) issues.push({ field, issue: `Too long (${text.length}/${max} chars).` });
     for (const re of SALESY) if (re.test(text)) issues.push({ field, issue: `Sales-y phrasing: "${text.match(re)![0]}"` });
