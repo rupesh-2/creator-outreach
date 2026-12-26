@@ -184,14 +184,16 @@ export function normalizeApifyItems(platform: Platform, items: Item[]) {
 // ───────────────────────── Google Maps (compass/crawler-google-places) ─────────────────────────
 
 /** One search ("dentists") in one location ("Austin, TX, USA"). `contacts` adds emails/socials from the business's site. */
-export function mapsInput(search: string, location: string, max: number, contacts: boolean) {
+export function mapsInput(search: string, location: string, max: number, contacts: boolean, noWebsite = false) {
   return {
     searchStringsArray: [search.trim()],
     locationQuery: location.trim(),
     maxCrawledPlacesPerSearch: max,
     language: "en",
     skipClosedPlaces: true,
-    scrapeContacts: contacts,
+    // Leads for Demo Sites: only listings without a website, so there is no site to read contacts from.
+    website: noWebsite ? "withoutWebsite" : "allPlaces",
+    scrapeContacts: contacts && !noWebsite,
     maxReviews: 0,
     maxImages: 0,
     maxQuestions: 0,

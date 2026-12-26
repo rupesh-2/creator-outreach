@@ -131,7 +131,7 @@ async function handle(db: SupabaseClient, job: Job): Promise<unknown> {
     case "apify_maps": {
       const settings = await getSettings(db, owner);
       const max = Math.min(Number(p.max ?? 50), settings.apify_max_results);
-      const items = await runApify(db, job, settings.apify_maps_actor, mapsInput(String(p.search), String(p.location), max, !!p.contacts));
+      const items = await runApify(db, job, settings.apify_maps_actor, mapsInput(String(p.search), String(p.location), max, !!p.contacts, !!p.noWebsite));
       if (items instanceof Reschedule) return items;
       const leads = normalizeMapsItems(items as Record<string, unknown>[]).filter((b) => !b.business?.permanently_closed);
       const summary = await upsertCreators(db, owner, leads, "apify", `apify:${p.runId}`);

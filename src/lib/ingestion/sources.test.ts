@@ -29,7 +29,9 @@ describe("Google Maps", () => {
       scrapeContacts: true,
       skipClosedPlaces: true,
       maxReviews: 0,
+      website: "allPlaces",
     });
+    expect(mapsInput("barber", "Sydney", 40, true, true)).toMatchObject({ website: "withoutWebsite", scrapeContacts: false });
   });
 
   it("normalises a listing into a business lead", () => {

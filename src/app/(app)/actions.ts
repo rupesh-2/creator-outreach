@@ -116,7 +116,7 @@ export const queueMapsSearch = action(async ({ supabase, user }, fd) => {
   if (!(max >= 1 && max <= 500)) throw new Error("Results per location must be between 1 and 500.");
   // One run per location: the actor accepts a single location per run.
   for (const location of locations)
-    await enqueue(supabase, user.id, "apify_maps", { search, location, max, contacts: fd.get("contacts") === "on", autoAnalyze: fd.get("autoAnalyze") === "on" });
+    await enqueue(supabase, user.id, "apify_maps", { search, location, max, contacts: fd.get("contacts") === "on", noWebsite: fd.get("noWebsite") === "on", autoAnalyze: fd.get("autoAnalyze") === "on" });
   return `Queued Google Maps search for "${search}" in ${locations.join(", ")}. Runs take a few minutes.`;
 });
 

@@ -84,6 +84,9 @@ export default async function DiscoveryPage({ searchParams }: PageProps<"/discov
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" name="contacts" defaultChecked /> Find emails
                   </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" name="noWebsite" /> No website only (Demo Sites)
+                  </label>
                   <SubmitButton disabled={!apify}>Search Google Maps</SubmitButton>
                 </div>
               </ActionForm>
